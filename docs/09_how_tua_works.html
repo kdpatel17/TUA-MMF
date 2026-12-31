@@ -1,0 +1,2848 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>How TUA works</title><style>
+:root { color-scheme: light; --ink: #1b1f24; --soft: #5b6b7d; --line: #d8dee6; --paper: #fff; --shade: #f5f7f9; --mark: #5a3fb0; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.6 "Segoe UI", system-ui, sans-serif; }
+main { max-width: 1180px; margin: 0 auto; padding: 40px 28px 96px; }
+main > p, main > ul, main > ol { max-width: 78ch; }
+h1 { font-size: 34px; line-height: 1.2; margin: 0 0 12px; } h2 { font-size: 25px; margin: 56px 0 12px; } h3 { font-size: 19px; margin: 44px 0 8px; }
+a { color: var(--mark); } code { font: 0.9em Consolas, monospace; background: var(--shade); padding: 1px 4px; border-radius: 3px; }
+td code { white-space: nowrap; } pre code { display: block; padding: 12px 14px; }
+table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 14.5px; } th, td { text-align: left; vertical-align: top; padding: 7px 10px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; } th { background: var(--shade); }
+.chart { width: min(94vw, 1900px); margin-left: calc(50% - min(47vw, 950px)) !important; position: relative; border: 1px solid var(--line); border-radius: 6px; margin: 16px 0; padding-top: 40px; background: var(--paper); }
+.chart .view { overflow: auto; max-height: 82vh; padding: 16px; } .chart pre { margin: 0; } .chart svg { display: block; }
+.chart button { position: absolute; top: 8px; right: 20px; z-index: 1; font: 13px "Segoe UI", sans-serif; color: var(--ink); background: var(--paper); border: 1px solid var(--soft); border-radius: 4px; padding: 4px 10px; cursor: pointer; }
+.chart button:focus-visible, summary:focus-visible, a:focus-visible { outline: 2px solid var(--mark); outline-offset: 2px; }
+.fit svg { width: 100% !important; height: auto; } details { margin: 10px 0 24px; } summary { cursor: pointer; color: var(--mark); }
+</style></head>
+<body><main><h1 id="how-tua-works-one-drive-every-function">How TUA works: one drive, every function</h1>
+<p><em>Made by <a href="../evaluation/explain.py">explain.py</a> and <a href="../evaluation/explain_pages.py">explain_pages.py</a> from a run that was really recorded. The arrows are calls that happened, the numbers are what came back. Open <a href="09_how_tua_works.html">09_how_tua_works.html</a> in a browser if your editor does not draw the charts. For a first look, start with the <a href="../logs/archify/tua_dataflow.html">interactive overview</a>.</em></p>
+<p><strong>Reading order.</strong> Parts 1 to 3 explain the idea and need no code. Part 4 opens every step down to the last function. Part 5 says what is new and what is not.</p>
+<ul>
+<li><a href="#1-the-problem">1. The problem</a></li>
+<li><a href="#2-the-whole-way-in-one-picture">2. The whole way in one picture</a></li>
+<li><a href="#3-an-example-drive-with-the-truth-next-to-it">3. An example drive, with the truth next to it</a></li>
+<li><a href="#4-every-step-down-to-the-last-function">4. Every step, down to the last function</a></li>
+<li><a href="#5-what-is-new-and-what-is-not">5. What is new, and what is not</a></li>
+<li><a href="#6-what-never-ran">6. What never ran</a></li>
+<li><a href="#7-make-this-page-again">7. Make this page again</a></li>
+</ul>
+<h2 id="1-the-problem">1. The problem</h2>
+<p>A car combines its own sensors with messages from other vehicles. Every message says <strong>when</strong> it was measured, but that time stamp can be wrong: a clock runs ahead or jumps, or a message is late. At 50 km/h, an error of 100 ms puts an object 1.4 m in the wrong place.</p>
+<p>TUA finds for every sender how far its clock is off (the <strong>offset</strong>: stamp minus true time), and how sure that is. It gives each message back on the clock of the car. It needs no special messages from the sender, and it answers every message at once.</p>
+<p><strong>The idea:</strong> a message carries evidence about its own time. TUA uses whatever the message contains.</p>
+<table>
+<thead>
+<tr>
+<th>The message contains</th>
+<th>Evidence for its time</th>
+<th>Code</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>turn rate or speed</td>
+<td>the same movement, seen by a sensor with right stamps</td>
+<td><code>AlignmentTracker</code></td>
+</tr>
+<tr>
+<td>a regular rhythm of stamps</td>
+<td>a clock step breaks the rhythm, a slow message does not</td>
+<td><code>StampMonitor</code></td>
+</tr>
+<tr>
+<td>objects</td>
+<td>driving objects lie in the wrong place if the clock is wrong</td>
+<td><code>SharedObjectClock</code></td>
+</tr>
+<tr>
+<td>only a stamp</td>
+<td>nothing arrives before it was sent; other senders on the same network</td>
+<td><code>RemoteClock</code>, <code>NetworkPath</code></td>
+</tr>
+</tbody>
+</table>
+<h2 id="2-the-whole-way-in-one-picture">2. The whole way in one picture</h2>
+<p><strong>Chart 1.</strong> From the raw message to the fused object, with the results of the example drive.</p><div class="chart"><button type="button">Fit to page</button><div class="view" tabindex="0"><pre class="mermaid">%%{init: {&quot;flowchart&quot;: {&quot;nodeSpacing&quot;: 16, &quot;rankSpacing&quot;: 44, &quot;padding&quot;: 8, &quot;wrappingWidth&quot;: 400}, &quot;themeVariables&quot;: {&quot;fontSize&quot;: &quot;14px&quot;}}}%%
+flowchart LR
+  raw[&quot;&lt;b&gt;Raw messages&lt;/b&gt;&lt;br/&gt;bytes + time of receipt&quot;]:::io
+  dec[&quot;&lt;b&gt;Decoder&lt;/b&gt;&lt;br/&gt;source, stamp,&lt;br/&gt;value or objects&quot;]:::io
+  hub[&quot;&lt;b&gt;Hub.push&lt;/b&gt;&lt;br/&gt;what does the message contain?&quot;]:::hub
+  ref[&quot;&lt;b&gt;Own reference&lt;/b&gt;&lt;br/&gt;gyro, radar, LiDAR, position:&lt;br/&gt;stamps are right&quot;]:::map
+  mot[&quot;&lt;b&gt;AlignmentTracker&lt;/b&gt;&lt;br/&gt;own camera&lt;br/&gt;truth +120 ms&lt;br/&gt;answer +119 ± 6 ms&quot;]:::own
+  obj[&quot;&lt;b&gt;SharedObjectClock&lt;/b&gt;&lt;br/&gt;station that sends objects&lt;br/&gt;truth −80 ms&lt;br/&gt;answer −84 ± 8 ms&quot;]:::remote
+  late[&quot;&lt;b&gt;LateMessageClock&lt;/b&gt;&lt;br/&gt;bus, 2.5 s late&lt;br/&gt;truth 0 ms&lt;br/&gt;answer −1 ± 6 ms&quot;]:::remote
+  arr[&quot;&lt;b&gt;RemoteClock&lt;/b&gt;&lt;br/&gt;car with a bare stamp&lt;br/&gt;truth +30 ms&lt;br/&gt;answer +5 ± 15 ms&quot;]:::remote
+  trk[&quot;&lt;b&gt;RemoteClock + motion&lt;/b&gt;&lt;br/&gt;truck that reports its speed&lt;br/&gt;truth +150 ms&lt;br/&gt;answer +154 ± 6 ms&quot;]:::remote
+  ali[&quot;&lt;b&gt;Aligned&lt;/b&gt;&lt;br/&gt;message on the clock of the car:&lt;br/&gt;offset, uncertainty, corrected objects&quot;]:::hub
+  fus[&quot;&lt;b&gt;ObjectFuser&lt;/b&gt;&lt;br/&gt;hidden object&lt;br/&gt;0.49 m wrong as sent&lt;br/&gt;0.23 m after fusion&quot;]:::fusion
+  raw --&gt; dec --&gt; hub
+  hub -- right stamps --&gt; ref
+  hub -- turn rate --&gt; mot
+  hub -- objects --&gt; obj
+  hub -- objects, late --&gt; late
+  hub -- only a stamp --&gt; arr
+  hub -- speed --&gt; trk
+  ref -. compared with .-&gt; mot
+  mot -. checked objects are witnesses .-&gt; obj
+  mot --&gt; ali
+  obj --&gt; ali
+  late --&gt; ali
+  arr --&gt; ali
+  trk --&gt; ali
+  ali --&gt; fus
+  classDef io fill:#e9edf2,stroke:#5b6b7d,color:#1b1f24
+  classDef hub fill:#ebe5fb,stroke:#6d4bc4,color:#1b1f24
+  classDef own fill:#dff3e8,stroke:#1f8a5b,color:#1b1f24
+  classDef remote fill:#fdeedc,stroke:#c26a12,color:#1b1f24
+  classDef fusion fill:#fde5ea,stroke:#b83250,color:#1b1f24
+  classDef map fill:#e4f0fd,stroke:#2a6fb8,color:#1b1f24
+  classDef you fill:#ffffff,stroke:#1b1f24,color:#1b1f24</pre></div></div><h2 id="3-an-example-drive-with-the-truth-next-to-it">3. An example drive, with the truth next to it</h2>
+<p>The drive is simulated and lasts 30 s, so the truth is known. 6,405 raw messages went in, 1,905 were answered, and none was lost. At 20 s three clocks jump: the camera, station 7 and car 12.</p>
+<table>
+<thead>
+<tr>
+<th>Sender</th>
+<th>Answer rests on</th>
+<th>True clock error, 5 to 20 s</th>
+<th>Answer</th>
+<th>True, 25 to 30 s</th>
+<th>Answer</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Own camera, turn rate</td>
+<td>motion, rhythm of the stamps, arrival</td>
+<td>+120 ms</td>
+<td>+119 ± 6 ms</td>
+<td>+200 ms</td>
+<td>+200 ± 4 ms</td>
+</tr>
+<tr>
+<td>Own camera, objects</td>
+<td>same clock as its turn rate</td>
+<td>+120 ms</td>
+<td>+119 ± 6 ms</td>
+<td>+200 ms</td>
+<td>+200 ± 4 ms</td>
+</tr>
+<tr>
+<td>Station 7, objects (V2X)</td>
+<td>shared objects, arrival</td>
+<td>−80 ms</td>
+<td>−84 ± 8 ms</td>
+<td>−180 ms</td>
+<td>−186 ± 5 ms</td>
+</tr>
+<tr>
+<td>Car 12, only a stamp</td>
+<td>arrival</td>
+<td>+30 ms</td>
+<td>+5 ± 15 ms</td>
+<td>−70 ms</td>
+<td>−52 ± 38 ms</td>
+</tr>
+<tr>
+<td>Car 13, only a stamp</td>
+<td>arrival</td>
+<td>−50 ms</td>
+<td>−42 ± 28 ms</td>
+<td>−50 ms</td>
+<td>−43 ± 28 ms</td>
+</tr>
+<tr>
+<td>Car 14, only a stamp</td>
+<td>arrival</td>
+<td>+70 ms</td>
+<td>+63 ± 22 ms</td>
+<td>+70 ms</td>
+<td>+63 ± 22 ms</td>
+</tr>
+<tr>
+<td>Truck 5, its speed</td>
+<td>motion, arrival</td>
+<td>+150 ms</td>
+<td>+154 ± 6 ms</td>
+<td>+150 ms</td>
+<td>+149 ± 4 ms</td>
+</tr>
+<tr>
+<td>Bus 3, objects, 2.5 s late</td>
+<td>shared objects</td>
+<td>0 ms</td>
+<td>−1 ± 6 ms</td>
+<td>0 ms</td>
+<td>0 ± 4 ms</td>
+</tr>
+</tbody>
+</table>
+<p><em>Mean values. ± is the uncertainty that TUA reports itself (one standard deviation).</em> For every sender and period, at least 95 % of the answers lie within two reported standard deviations of the truth.</p>
+<p>Three things to see here:</p>
+<ol>
+<li><strong>More evidence, better answers.</strong> With objects or motion the uncertainty is 4 to 8 ms, with a bare stamp 15 to 38 ms. TUA says so instead of hiding it.</li>
+<li><strong>Late is not the same as wrong.</strong> The messages of the bus are 2.5 s late, but its clock is right, and TUA finds that.</li>
+<li><strong>It names the cause.</strong> Two seconds after the jumps, the hub says for station 7: clock 100%. For car 12, with nothing but stamps, it is less sure: clock 77%, network 23%.</li>
+</ol>
+<p>This one drive <strong>explains</strong> the method, it does not prove it. The tests with real movement are in documents <a href="01_challenges_and_contribution.md">01</a> to <a href="08_long_delays.md">08</a>.</p>
+<h2 id="4-every-step-down-to-the-last-function">4. Every step, down to the last function</h2>
+<p>How to read the charts:</p>
+<ul>
+<li>A box is a function, and the line below its name is <strong>what it returned</strong> in the example.</li>
+<li>An arrow means "calls". Results go back the same way.</li>
+<li>"→ chart" means that the function is opened in another chart.</li>
+<li>Below each chart, a table says what every function does and links to its code.</li>
+</ul>
+<p>Colours: receive and decode (grey), hub: chooses the method (purple), own sensors (green), other vehicles (orange), fusion (red), messages and own position (blue).</p>
+<p><strong>Chart 2. All 40 classes</strong>, each with a result from the example if it has one. A plain arrow means "holds". A thick arrow leads from a base class to its subclass.</p><div class="chart"><button type="button">Fit to page</button><div class="view" tabindex="0"><pre class="mermaid">%%{init: {&quot;flowchart&quot;: {&quot;nodeSpacing&quot;: 16, &quot;rankSpacing&quot;: 44, &quot;padding&quot;: 8, &quot;wrappingWidth&quot;: 400}, &quot;themeVariables&quot;: {&quot;fontSize&quot;: &quot;14px&quot;}}}%%
+flowchart LR
+  Frame[&quot;&lt;b&gt;Frame&lt;/b&gt;&quot;]:::io
+  SteadyClock[&quot;&lt;b&gt;SteadyClock&lt;/b&gt;&quot;]:::io
+  Collector[&quot;&lt;b&gt;Collector&lt;/b&gt;&quot;]:::io
+  WebSocket[&quot;&lt;b&gt;WebSocket&lt;/b&gt;&quot;]:::io
+  Mqtt[&quot;&lt;b&gt;Mqtt&lt;/b&gt;&quot;]:::io
+  Kafka[&quot;&lt;b&gt;Kafka&lt;/b&gt;&quot;]:::io
+  Recorder[&quot;&lt;b&gt;Recorder&lt;/b&gt;&lt;br/&gt;32 bytes written, received&lt;br/&gt;30.024 s&quot;]:::io
+  Replay[&quot;&lt;b&gt;Replay&lt;/b&gt;&quot;]:::io
+  Fields[&quot;&lt;b&gt;Fields&lt;/b&gt;&lt;br/&gt;car 12: stamp 14.100 s, received&lt;br/&gt;14.124 s&quot;]:::io
+  LocalFrame[&quot;&lt;b&gt;LocalFrame&lt;/b&gt;&lt;br/&gt;(40.80, 19.61) m&quot;]:::io
+  EgoPoseHistory[&quot;&lt;b&gt;EgoPoseHistory&lt;/b&gt;&lt;br/&gt;4 objects on the map, first at&lt;br/&gt;(158.99, 8.35) m&quot;]:::map
+  _SourceClock[&quot;&lt;b&gt;_SourceClock&lt;/b&gt;&quot;]:::hub
+  Hub[&quot;&lt;b&gt;Hub&lt;/b&gt;&lt;br/&gt;camera: offset +117.9 ± 5.6 ms, by&lt;br/&gt;motion&quot;]:::hub
+  Message[&quot;&lt;b&gt;Message&lt;/b&gt;&quot;]:::map
+  Source[&quot;&lt;b&gt;Source&lt;/b&gt;&quot;]:::map
+  Aligned[&quot;&lt;b&gt;Aligned&lt;/b&gt;&lt;br/&gt;14.036 s&quot;]:::map
+  _Event[&quot;&lt;b&gt;_Event&lt;/b&gt;&quot;]:::fusion
+  DelayedFuser[&quot;&lt;b&gt;DelayedFuser&lt;/b&gt;&lt;br/&gt;inserted at 14.036 s&quot;]:::fusion
+  ObjectFuser[&quot;&lt;b&gt;ObjectFuser&lt;/b&gt;&lt;br/&gt;(array[4] [166.2, 11.44, 6.51,&lt;br/&gt;-1.798], array[4, 4] [0.08492,&lt;br/&gt;0.0005374, 0.2162, 0.004838, ...])&quot;]:::fusion
+  Alignment[&quot;&lt;b&gt;Alignment&lt;/b&gt;&quot;]:::own
+  AlignmentTracker[&quot;&lt;b&gt;AlignmentTracker&lt;/b&gt;&lt;br/&gt;offset +117.9 ms ± 5.6 ms, jitter&lt;br/&gt;0.2 ms&quot;]:::own
+  PairModel[&quot;&lt;b&gt;PairModel&lt;/b&gt;&lt;br/&gt;80 ms&quot;]:::own
+  OffsetEstimate[&quot;&lt;b&gt;OffsetEstimate&lt;/b&gt;&quot;]:::own
+  OffsetFilter[&quot;&lt;b&gt;OffsetFilter&lt;/b&gt;&lt;br/&gt;offset +116.8 ms ± 6.7 ms, mass&lt;br/&gt;1.00&quot;]:::own
+  SignalBuffer[&quot;&lt;b&gt;SignalBuffer&lt;/b&gt;&lt;br/&gt;703 samples, no copy&quot;]:::own
+  StampReport[&quot;&lt;b&gt;StampReport&lt;/b&gt;&quot;]:::own
+  _Hypothesis[&quot;&lt;b&gt;_Hypothesis&lt;/b&gt;&quot;]:::own
+  StampMonitor[&quot;&lt;b&gt;StampMonitor&lt;/b&gt;&lt;br/&gt;1 report, stories open: 1&quot;]:::own
+  SlipModel[&quot;&lt;b&gt;SlipModel&lt;/b&gt;&quot;]:::own
+  SlipCorrector[&quot;&lt;b&gt;SlipCorrector&lt;/b&gt;&lt;br/&gt;1 ready, 27.45 m/s&quot;]:::own
+  ReferenceSpeed[&quot;&lt;b&gt;ReferenceSpeed&lt;/b&gt;&lt;br/&gt;1 ready, 27.13 m/s&quot;]:::own
+  ArrivalMonitor[&quot;&lt;b&gt;ArrivalMonitor&lt;/b&gt;&lt;br/&gt;1 report, best stamp - arrival&lt;br/&gt;-20.1 ms&quot;]:::remote
+  StampInterpretation[&quot;&lt;b&gt;StampInterpretation&lt;/b&gt;&lt;br/&gt;stamp 2.52 s old, clock behind:&lt;br/&gt;evidence -12.0&quot;]:::remote
+  LateMessageClock[&quot;&lt;b&gt;LateMessageClock&lt;/b&gt;&lt;br/&gt;offset -0.3 ms ± 4.2 ms, smallest&lt;br/&gt;delay 2.49 s&quot;]:::remote
+  NetworkPath[&quot;&lt;b&gt;NetworkPath&lt;/b&gt;&lt;br/&gt;it was the clock: 77%&quot;]:::remote
+  RemoteClock[&quot;&lt;b&gt;RemoteClock&lt;/b&gt;&lt;br/&gt;offset +5.6 ms ± 14.7 ms (right&lt;br/&gt;77%, ahead 23%)&quot;]:::remote
+  EgoObjectTracks[&quot;&lt;b&gt;EgoObjectTracks&lt;/b&gt;&lt;br/&gt;172 own detections held&quot;]:::remote
+  SharedObjectEstimate[&quot;&lt;b&gt;SharedObjectEstimate&lt;/b&gt;&quot;]:::remote
+  SharedObjectClock[&quot;&lt;b&gt;SharedObjectClock&lt;/b&gt;&lt;br/&gt;offset -85.8 ms ± 6.7 ms, position&lt;br/&gt;error (0.74, -0.38) m, 4 shared&lt;br/&gt;objects&quot;]:::remote
+  Service[&quot;&lt;b&gt;Service&lt;/b&gt;&lt;br/&gt;1 message, answered&quot;]:::io
+  Service --&gt; Hub
+  Service --&gt; SteadyClock
+  Service --&gt; Collector
+  Hub --&gt; _SourceClock
+  Hub --&gt; EgoPoseHistory
+  Hub --&gt; EgoObjectTracks
+  Hub --&gt; NetworkPath
+  _SourceClock --&gt; AlignmentTracker
+  _SourceClock --&gt; RemoteClock
+  _SourceClock --&gt; SharedObjectClock
+  _SourceClock --&gt; LateMessageClock
+  _SourceClock --&gt; StampInterpretation
+  AlignmentTracker --&gt; OffsetFilter
+  AlignmentTracker --&gt; StampMonitor
+  StampMonitor --&gt; _Hypothesis
+  OffsetFilter --&gt; SignalBuffer
+  OffsetFilter --&gt; PairModel
+  RemoteClock --&gt; ArrivalMonitor
+  RemoteClock --&gt; AlignmentTracker
+  ReferenceSpeed --&gt; SlipCorrector
+  SlipCorrector --&gt; SlipModel
+  ReferenceSpeed --&gt; SignalBuffer
+  ObjectFuser --&gt; DelayedFuser
+  DelayedFuser --&gt; _Event
+  Collector -. returns .-&gt; Frame
+  Fields -. returns .-&gt; Message
+  Hub -. returns .-&gt; Aligned
+  AlignmentTracker -. returns .-&gt; Alignment
+  OffsetFilter -. returns .-&gt; OffsetEstimate
+  StampMonitor -. returns .-&gt; StampReport
+  SharedObjectClock -. returns .-&gt; SharedObjectEstimate
+  Collector == kind ==&gt; Replay
+  Collector == kind ==&gt; Mqtt
+  Collector == kind ==&gt; WebSocket
+  Collector == kind ==&gt; Kafka
+  SharedObjectClock == kind ==&gt; LateMessageClock
+  OffsetEstimate == kind ==&gt; Alignment
+  Hub --&gt;|settings| Source
+  Fields -.- LocalFrame
+  Recorder -. writes .-&gt; Frame
+  classDef io fill:#e9edf2,stroke:#5b6b7d,color:#1b1f24
+  classDef hub fill:#ebe5fb,stroke:#6d4bc4,color:#1b1f24
+  classDef own fill:#dff3e8,stroke:#1f8a5b,color:#1b1f24
+  classDef remote fill:#fdeedc,stroke:#c26a12,color:#1b1f24
+  classDef fusion fill:#fde5ea,stroke:#b83250,color:#1b1f24
+  classDef map fill:#e4f0fd,stroke:#2a6fb8,color:#1b1f24
+  classDef you fill:#ffffff,stroke:#1b1f24,color:#1b1f24</pre></div></div><details><summary>All classes and what they are for</summary><table>
+<thead>
+<tr>
+<th>Class</th>
+<th>What it is</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../tuahub/collectors.py#L25"><code>Frame</code></a></td>
+<td>One raw message.</td>
+</tr>
+<tr>
+<td><a href="../tuahub/collectors.py#L32"><code>SteadyClock</code></a></td>
+<td>Unix time that never jumps.</td>
+</tr>
+<tr>
+<td><a href="../tuahub/collectors.py#L49"><code>Collector</code></a></td>
+<td>Base class: a thread that hands over raw messages.</td>
+</tr>
+<tr>
+<td><a href="../tuahub/collectors.py#L87"><code>WebSocket</code></a></td>
+<td>Receives from WebSocket addresses.</td>
+</tr>
+<tr>
+<td><a href="../tuahub/collectors.py#L138"><code>Mqtt</code></a></td>
+<td>Receives from an MQTT broker.</td>
+</tr>
+<tr>
+<td><a href="../tuahub/collectors.py#L189"><code>Kafka</code></a></td>
+<td>Receives from Kafka.</td>
+</tr>
+<tr>
+<td><a href="../tuahub/collectors.py#L216"><code>Recorder</code></a></td>
+<td>Writes raw messages to a file.</td>
+</tr>
+<tr>
+<td><a href="../tuahub/collectors.py#L231"><code>Replay</code></a></td>
+<td>Plays a recording again and gives the same answers.</td>
+</tr>
+<tr>
+<td><a href="../tuahub/decoders.py#L71"><code>Fields</code></a></td>
+<td>Decoder for any JSON or MessagePack layout.</td>
+</tr>
+<tr>
+<td><a href="../tuahub/decoders.py#L106"><code>LocalFrame</code></a></td>
+<td>Turns latitude and longitude into metres around a point.</td>
+</tr>
+<tr>
+<td><a href="../tuahub/ego_pose.py#L10"><code>EgoPoseHistory</code></a></td>
+<td>Position and yaw angle of the car over the last seconds.</td>
+</tr>
+<tr>
+<td><a href="../tuahub/hub.py#L23"><code>_SourceClock</code></a></td>
+<td>Record of one device clock: its filter, time scale and last offset.</td>
+</tr>
+<tr>
+<td><a href="../tuahub/hub.py#L39"><code>Hub</code></a></td>
+<td>Knows all senders.</td>
+</tr>
+<tr>
+<td><a href="../tuahub/messages.py#L13"><code>Message</code></a></td>
+<td>One decoded message.</td>
+</tr>
+<tr>
+<td><a href="../tuahub/messages.py#L36"><code>Source</code></a></td>
+<td>What is known about a sender before its first message.</td>
+</tr>
+<tr>
+<td><a href="../tuahub/messages.py#L66"><code>Aligned</code></a></td>
+<td>The answer: the message on the clock of the car.</td>
+</tr>
+<tr>
+<td><a href="../tuahub/object_fusion.py#L22"><code>_Event</code></a></td>
+<td>One measurement in the memory of the fuser, with the state after it.</td>
+</tr>
+<tr>
+<td><a href="../tuahub/object_fusion.py#L34"><code>DelayedFuser</code></a></td>
+<td>Tracks one object.</td>
+</tr>
+<tr>
+<td><a href="../tuahub/object_fusion.py#L128"><code>ObjectFuser</code></a></td>
+<td>A <code>DelayedFuser</code> for senders that come and go.</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/alignment_tracker.py#L19"><code>Alignment</code></a></td>
+<td>Answer for one message.</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/alignment_tracker.py#L33"><code>AlignmentTracker</code></a></td>
+<td>Runs two <code>OffsetFilter</code>s side by side.</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/offset_filter.py#L29"><code>PairModel</code></a></td>
+<td>Noise settings of one sensor pair, for example camera against gyro.</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/offset_filter.py#L49"><code>OffsetEstimate</code></a></td>
+<td>Answer of the filter for one sample.</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/offset_filter.py#L58"><code>OffsetFilter</code></a></td>
+<td>Probability of every offset between −0.5 and +0.5 s, in cells of 40 ms, for three noise levels.</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/signal_buffer.py#L9"><code>SignalBuffer</code></a></td>
+<td>The last seconds of one signal, with its running integral.</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/stamp_monitor.py#L49"><code>StampReport</code></a></td>
+<td>Verdict on one message, normally given four messages later.</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/stamp_monitor.py#L62"><code>_Hypothesis</code></a></td>
+<td>One consistent story about the last messages, with its weight.</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/stamp_monitor.py#L78"><code>StampMonitor</code></a></td>
+<td>Keeps several stories open: regular, one bad stamp, clock step, new phase, slower transport.</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/wheel_slip.py#L35"><code>SlipModel</code></a></td>
+<td>One number per vehicle, κ, and how to use it.</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/wheel_slip.py#L45"><code>SlipCorrector</code></a></td>
+<td>The same correction, live.</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/wheel_slip.py#L70"><code>ReferenceSpeed</code></a></td>
+<td>A better reference speed: slow part from the corrected wheels, fast part from the accelerometer.</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/arrival_monitor.py#L76"><code>ArrivalMonitor</code></a></td>
+<td>Learns how <code>d</code> is usually distributed and weighs every possible change against "nothing happened".</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/late_messages.py#L22"><code>StampInterpretation</code></a></td>
+<td>Looks where the moving objects were at both possible times.</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/late_messages.py#L84"><code>LateMessageClock</code></a></td>
+<td>For senders whose messages may be seconds late.</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/network_path.py#L11"><code>NetworkPath</code></a></td>
+<td>All senders on one network path.</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/remote_clock.py#L42"><code>RemoteClock</code></a></td>
+<td>Compares four explanations for every message: the clock is right, it is wrong or ahead, it went back, or the delay is unusual.</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/shared_objects.py#L29"><code>EgoObjectTracks</code></a></td>
+<td>What the own sensors know about each object in the last seconds.</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/shared_objects.py#L65"><code>SharedObjectEstimate</code></a></td>
+<td>Answer for one message.</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/shared_objects.py#L78"><code>SharedObjectClock</code></a></td>
+<td>One filter for the clock error, the smallest delay and the position error of a sender.</td>
+</tr>
+<tr>
+<td><a href="../tuahub/service.py#L17"><code>Service</code></a></td>
+<td>Runs the hub in its own thread, feeds it from any number of collectors, and hands every answer to your function.</td>
+</tr>
+</tbody>
+</table></details><h3 id="chart-3-bytes-come-in-answers-go-out">Chart 3. Bytes come in, answers go out</h3>
+<p><code>Service</code> runs the hub in a thread of its own. Collectors put raw messages into its queue, and every answer goes to your function. Here the messages come from a recording. <strong>The time of receipt is part of the raw message</strong>: it is noted before anything is decoded, because it is a measurement.</p><div class="chart"><button type="button">Fit to page</button><div class="view" tabindex="0"><pre class="mermaid">%%{init: {&quot;flowchart&quot;: {&quot;nodeSpacing&quot;: 16, &quot;rankSpacing&quot;: 44, &quot;padding&quot;: 8, &quot;wrappingWidth&quot;: 400}, &quot;themeVariables&quot;: {&quot;fontSize&quot;: &quot;14px&quot;}}}%%
+flowchart LR
+  you([&quot;your program&quot;]):::you
+  f0[&quot;&lt;b&gt;Recorder.__init__()&lt;/b&gt;&lt;br/&gt;new Recorder&quot;]:::io
+  f1[&quot;&lt;b&gt;Recorder.write()&lt;/b&gt;&lt;br/&gt;32 bytes written, received&lt;br/&gt;30.024 s&quot;]:::io
+  f2[&quot;&lt;b&gt;Recorder.close()&lt;/b&gt;&lt;br/&gt;file closed&quot;]:::io
+  f3[&quot;&lt;b&gt;Replay.__init__()&lt;/b&gt;&lt;br/&gt;new Replay&quot;]:::io
+  f4[&quot;&lt;b&gt;Replay._run()&lt;/b&gt;&lt;br/&gt;whole recording handed on&quot;]:::io
+  f5[&quot;&lt;b&gt;Collector.__init__()&lt;/b&gt;&lt;br/&gt;new Collector&quot;]:::io
+  f6[&quot;&lt;b&gt;Collector.start()&lt;/b&gt;&lt;br/&gt;receiving thread started&quot;]:::io
+  f7[&quot;&lt;b&gt;Collector._guard()&lt;/b&gt;&lt;br/&gt;thread has ended, no error&quot;]:::io
+  f8[&quot;&lt;b&gt;Collector.stop()&lt;/b&gt;&lt;br/&gt;thread told to end&quot;]:::io
+  f9[&quot;&lt;b&gt;Collector.join()&lt;/b&gt;&lt;br/&gt;waited until the thread ended&quot;]:::io
+  f10[&quot;&lt;b&gt;SteadyClock.__init__()&lt;/b&gt;&lt;br/&gt;zero point read once&quot;]:::io
+  f11[&quot;&lt;b&gt;Service.__init__()&lt;/b&gt;&lt;br/&gt;new Service&quot;]:::io
+  f12[&quot;&lt;b&gt;Service.start()&lt;/b&gt;&lt;br/&gt;hub thread and collectors started&quot;]:::io
+  f13[&quot;&lt;b&gt;Service._guard()&lt;/b&gt;&lt;br/&gt;queue is empty, thread has ended&quot;]:::io
+  f14[&quot;&lt;b&gt;Service._put()&lt;/b&gt;&lt;br/&gt;6138 waiting, 0 lost&quot;]:::io
+  f15[&quot;&lt;b&gt;Service._one()&lt;/b&gt;&lt;br/&gt;1 message, answered&quot;]:::io
+  f16[&quot;&lt;b&gt;Service.join()&lt;/b&gt;&lt;br/&gt;recording played to its end&quot;]:::io
+  f17[&quot;&lt;b&gt;Service.close()&lt;/b&gt;&lt;br/&gt;everything answered, threads ended&quot;]:::io
+  you --&gt; f0
+  you --&gt; f1
+  you --&gt; f2
+  you --&gt; f3
+  you --&gt; f11
+  you --&gt; f12
+  you --&gt; f16
+  f3 --&gt; f5
+  f4 --&gt; f14
+  f6 -. thread .-&gt; f7
+  f7 --&gt; f4
+  f8 --&gt; f9
+  f11 --&gt; f10
+  f12 --&gt; f6
+  f12 -. thread .-&gt; f13
+  f13 --&gt; f15
+  f15 --&gt; f1
+  f16 --&gt; f9
+  f16 --&gt; f17
+  f17 --&gt; f2
+  f17 --&gt; f8
+  classDef io fill:#e9edf2,stroke:#5b6b7d,color:#1b1f24
+  classDef hub fill:#ebe5fb,stroke:#6d4bc4,color:#1b1f24
+  classDef own fill:#dff3e8,stroke:#1f8a5b,color:#1b1f24
+  classDef remote fill:#fdeedc,stroke:#c26a12,color:#1b1f24
+  classDef fusion fill:#fde5ea,stroke:#b83250,color:#1b1f24
+  classDef map fill:#e4f0fd,stroke:#2a6fb8,color:#1b1f24
+  classDef you fill:#ffffff,stroke:#1b1f24,color:#1b1f24</pre></div></div><details><summary>The 18 functions of this chart</summary><table>
+<thead>
+<tr>
+<th>Function</th>
+<th>What it does</th>
+<th>Result in the example</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../tuahub/collectors.py#L219"><code>Recorder.__init__</code></a></td>
+<td>Opens a new file. Never overwrites one.</td>
+<td>new Recorder</td>
+</tr>
+<tr>
+<td><a href="../tuahub/collectors.py#L222"><code>Recorder.write</code></a></td>
+<td>Adds a message.</td>
+<td>32 bytes written, received 30.024 s</td>
+</tr>
+<tr>
+<td><a href="../tuahub/collectors.py#L227"><code>Recorder.close</code></a></td>
+<td>Closes the file.</td>
+<td>file closed</td>
+</tr>
+<tr>
+<td><a href="../tuahub/collectors.py#L236"><code>Replay.__init__</code></a></td>
+<td>Takes the file and the speed.</td>
+<td>new Replay</td>
+</tr>
+<tr>
+<td><a href="../tuahub/collectors.py#L240"><code>Replay._run</code></a></td>
+<td>Hands over all messages in the old order.</td>
+<td>whole recording handed on</td>
+</tr>
+<tr>
+<td><a href="../tuahub/collectors.py#L54"><code>Collector.__init__</code></a></td>
+<td>Takes one decoder per stream.</td>
+<td>new Collector</td>
+</tr>
+<tr>
+<td><a href="../tuahub/collectors.py#L62"><code>Collector.start</code></a></td>
+<td>Starts the thread.</td>
+<td>receiving thread started</td>
+</tr>
+<tr>
+<td><a href="../tuahub/collectors.py#L76"><code>Collector._guard</code></a></td>
+<td>Notes an error, so that the service can report it.</td>
+<td>thread has ended, no error</td>
+</tr>
+<tr>
+<td><a href="../tuahub/collectors.py#L68"><code>Collector.stop</code></a></td>
+<td>Stops it.</td>
+<td>thread told to end</td>
+</tr>
+<tr>
+<td><a href="../tuahub/collectors.py#L72"><code>Collector.join</code></a></td>
+<td>Waits until it has ended.</td>
+<td>waited until the thread ended</td>
+</tr>
+<tr>
+<td><a href="../tuahub/collectors.py#L39"><code>SteadyClock.__init__</code></a></td>
+<td>Reads the time once.</td>
+<td>zero point read once</td>
+</tr>
+<tr>
+<td><a href="../tuahub/service.py#L30"><code>Service.__init__</code></a></td>
+<td>Takes the hub, the collectors and the function for the answers.</td>
+<td>new Service</td>
+</tr>
+<tr>
+<td><a href="../tuahub/service.py#L37"><code>Service.start</code></a></td>
+<td>Starts all threads.</td>
+<td>hub thread and collectors started</td>
+</tr>
+<tr>
+<td><a href="../tuahub/service.py#L92"><code>Service._guard</code></a></td>
+<td>Loop of the hub thread.</td>
+<td>queue is empty, thread has ended</td>
+</tr>
+<tr>
+<td><a href="../tuahub/service.py#L82"><code>Service._put</code></a></td>
+<td>Puts a message in the queue. If it is full, the oldest is dropped and counted.</td>
+<td>6138 waiting, 0 lost</td>
+</tr>
+<tr>
+<td><a href="../tuahub/service.py#L109"><code>Service._one</code></a></td>
+<td>Decodes, checks, records and corrects one message.</td>
+<td>1 message, answered</td>
+</tr>
+<tr>
+<td><a href="../tuahub/service.py#L43"><code>Service.join</code></a></td>
+<td>Waits until all recordings are played.</td>
+<td>recording played to its end</td>
+</tr>
+<tr>
+<td><a href="../tuahub/service.py#L50"><code>Service.close</code></a></td>
+<td>Stops everything and reports the first error.</td>
+<td>everything answered, threads ended</td>
+</tr>
+</tbody>
+</table></details><h3 id="chart-4-one-decoder-per-kind-of-message">Chart 4. One decoder per kind of message</h3>
+<p>Each stream has one decoder. They all return the same <code>Message</code>: who sent it, its stamp, the time of receipt, and a value or a list of objects. <code>validate</code> refuses numbers that cannot be right.</p><div class="chart"><button type="button">Fit to page</button><div class="view" tabindex="0"><pre class="mermaid">%%{init: {&quot;flowchart&quot;: {&quot;nodeSpacing&quot;: 16, &quot;rankSpacing&quot;: 44, &quot;padding&quot;: 8, &quot;wrappingWidth&quot;: 400}, &quot;themeVariables&quot;: {&quot;fontSize&quot;: &quot;14px&quot;}}}%%
+flowchart LR
+  you([&quot;your program&quot;]):::you
+  f0[&quot;&lt;b&gt;cpm_json.decode()&lt;/b&gt;&lt;br/&gt;station 7: stamp 13.950 s,&lt;br/&gt;received 14.083 s, 5 objects&quot;]:::io
+  f1[&quot;&lt;b&gt;find_value()&lt;/b&gt;&lt;br/&gt;#123;latitude: 487666763, longitude:&lt;br/&gt;114263550#125;&quot;]:::io
+  f2[&quot;&lt;b&gt;_place()&lt;/b&gt;&lt;br/&gt;48.76668°, 11.42635°, integers of&lt;br/&gt;the standard: True&quot;]:::io
+  f3[&quot;&lt;b&gt;LocalFrame.__call__()&lt;/b&gt;&lt;br/&gt;(40.80, 19.61) m&quot;]:::io
+  f4[&quot;&lt;b&gt;_station()&lt;/b&gt;&lt;br/&gt;station 7&quot;]:::io
+  f5[&quot;&lt;b&gt;validate()&lt;/b&gt;&lt;br/&gt;station 7: stamp 13.950 s,&lt;br/&gt;received 14.083 s, 5 objects&quot;]:::io
+  f6[&quot;&lt;b&gt;Fields.__call__()&lt;/b&gt;&lt;br/&gt;car 12: stamp 14.100 s, received&lt;br/&gt;14.124 s&quot;]:::io
+  f7[&quot;&lt;b&gt;read_path()&lt;/b&gt;&lt;br/&gt;12&quot;]:::io
+  f8[&quot;&lt;b&gt;unpack()&lt;/b&gt;&lt;br/&gt;gyro: stamp 14.000 s, received&lt;br/&gt;14.000 s, value -0.2861&quot;]:::io
+  f9[&quot;&lt;b&gt;Fields.__init__()&lt;/b&gt;&lt;br/&gt;new Fields&quot;]:::io
+  f10[&quot;&lt;b&gt;LocalFrame.__init__()&lt;/b&gt;&lt;br/&gt;new LocalFrame&quot;]:::io
+  f11[&quot;&lt;b&gt;cpm_json()&lt;/b&gt;&lt;br/&gt;decoder for V2X objects&quot;]:::io
+  f12[&quot;&lt;b&gt;cam_json()&lt;/b&gt;&lt;br/&gt;decoder for V2X vehicles&quot;]:::io
+  f13[&quot;&lt;b&gt;cam_json.decode()&lt;/b&gt;&lt;br/&gt;station 21: stamp 8 ms before&lt;br/&gt;receipt, value 12.5, 1 objects&quot;]:::io
+  f14[&quot;&lt;b&gt;unwrap_cam_time()&lt;/b&gt;&lt;br/&gt;full unix time from the last 65 s&quot;]:::io
+  f15[&quot;&lt;b&gt;pack()&lt;/b&gt;&lt;br/&gt;62 bytes&quot;]:::io
+  you --&gt; f9
+  you --&gt; f10
+  you --&gt; f11
+  you --&gt; f12
+  f0 --&gt; f1
+  f0 --&gt; f2
+  f0 --&gt; f3
+  f0 --&gt; f4
+  f4 --&gt; f1
+  f6 --&gt; f7
+  f13 --&gt; f1
+  f13 --&gt; f2
+  f13 --&gt; f3
+  f13 --&gt; f4
+  f13 --&gt; f14
+  classDef io fill:#e9edf2,stroke:#5b6b7d,color:#1b1f24
+  classDef hub fill:#ebe5fb,stroke:#6d4bc4,color:#1b1f24
+  classDef own fill:#dff3e8,stroke:#1f8a5b,color:#1b1f24
+  classDef remote fill:#fdeedc,stroke:#c26a12,color:#1b1f24
+  classDef fusion fill:#fde5ea,stroke:#b83250,color:#1b1f24
+  classDef map fill:#e4f0fd,stroke:#2a6fb8,color:#1b1f24
+  classDef you fill:#ffffff,stroke:#1b1f24,color:#1b1f24</pre></div></div><details><summary>The 16 functions of this chart</summary><table>
+<thead>
+<tr>
+<th>Function</th>
+<th>What it does</th>
+<th>Result in the example</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../tuahub/decoders.py#L163"><code>cpm_json.decode</code></a></td>
+<td>Reads one V2X object message (CPM).</td>
+<td>station 7: stamp 13.950 s, received 14.083 s, 5 objects</td>
+</tr>
+<tr>
+<td><a href="../tuahub/decoders.py#L56"><code>find_value</code></a></td>
+<td>Finds a field, however deep it is wrapped.</td>
+<td>{latitude: 487666763, longitude: 114263550}</td>
+</tr>
+<tr>
+<td><a href="../tuahub/decoders.py#L119"><code>_place</code></a></td>
+<td>Reads latitude and longitude, in both common notations.</td>
+<td>48.76668°, 11.42635°, integers of the standard: True</td>
+</tr>
+<tr>
+<td><a href="../tuahub/decoders.py#L115"><code>LocalFrame.__call__</code></a></td>
+<td>Metres east and north.</td>
+<td>(40.80, 19.61) m</td>
+</tr>
+<tr>
+<td><a href="../tuahub/decoders.py#L130"><code>_station</code></a></td>
+<td>Name of the sending station.</td>
+<td>station 7</td>
+</tr>
+<tr>
+<td><a href="../tuahub/decoders.py#L206"><code>validate</code></a></td>
+<td>Refuses messages with values that would spoil a filter.</td>
+<td>station 7: stamp 13.950 s, received 14.083 s, 5 objects</td>
+</tr>
+<tr>
+<td><a href="../tuahub/decoders.py#L87"><code>Fields.__call__</code></a></td>
+<td>Reads one message.</td>
+<td>car 12: stamp 14.100 s, received 14.124 s</td>
+</tr>
+<tr>
+<td><a href="../tuahub/decoders.py#L49"><code>read_path</code></a></td>
+<td>Follows a path such as "header.stamp".</td>
+<td>12</td>
+</tr>
+<tr>
+<td><a href="../tuahub/decoders.py#L198"><code>unpack</code></a></td>
+<td>Reads what <code>pack</code> has written.</td>
+<td>gyro: stamp 14.000 s, received 14.000 s, value -0.2861</td>
+</tr>
+<tr>
+<td><a href="../tuahub/decoders.py#L80"><code>Fields.__init__</code></a></td>
+<td>Takes the paths for stamp, value, objects and so on.</td>
+<td>new Fields</td>
+</tr>
+<tr>
+<td><a href="../tuahub/decoders.py#L109"><code>LocalFrame.__init__</code></a></td>
+<td>Sets the point.</td>
+<td>new LocalFrame</td>
+</tr>
+<tr>
+<td><a href="../tuahub/decoders.py#L156"><code>cpm_json</code></a></td>
+<td>Makes a decoder for messages with detected objects (CPM).</td>
+<td>decoder for V2X objects</td>
+</tr>
+<tr>
+<td><a href="../tuahub/decoders.py#L135"><code>cam_json</code></a></td>
+<td>Makes a decoder for awareness messages of other vehicles (CAM).</td>
+<td>decoder for V2X vehicles</td>
+</tr>
+<tr>
+<td><a href="../tuahub/decoders.py#L141"><code>cam_json.decode</code></a></td>
+<td>Reads one V2X vehicle message (CAM).</td>
+<td>station 21: stamp 8 ms before receipt, value 12.5, 1 objects</td>
+</tr>
+<tr>
+<td><a href="../tuahub/decoders.py#L43"><code>unwrap_cam_time</code></a></td>
+<td>Full time of a CAM, which only holds the last 65.5 s.</td>
+<td>full unix time from the last 65 s</td>
+</tr>
+<tr>
+<td><a href="../tuahub/decoders.py#L188"><code>pack</code></a></td>
+<td>Writes a message in the format of this package.</td>
+<td>62 bytes</td>
+</tr>
+</tbody>
+</table></details><h3 id="chart-5-the-hub-chooses-the-method">Chart 5. The hub chooses the method</h3>
+<p>The <strong>content</strong> of a message decides which evidence it carries: a speed or turn rate goes to <code>_by_motion</code>, objects go to <code>_by_objects</code>, and a bare stamp goes to <code>_by_arrival</code>. The <strong>source</strong> decides how far that is trusted. The three branches continue in charts 7, 10 and 11.</p><div class="chart"><button type="button">Fit to page</button><div class="view" tabindex="0"><pre class="mermaid">%%{init: {&quot;flowchart&quot;: {&quot;nodeSpacing&quot;: 16, &quot;rankSpacing&quot;: 44, &quot;padding&quot;: 8, &quot;wrappingWidth&quot;: 400}, &quot;themeVariables&quot;: {&quot;fontSize&quot;: &quot;14px&quot;}}}%%
+flowchart LR
+  you([&quot;your program&quot;]):::you
+  f0[&quot;&lt;b&gt;Hub.push()&lt;/b&gt;&lt;br/&gt;station 7: offset -85.8 ± 6.7 ms,&lt;br/&gt;by objects&quot;]:::hub
+  f1[&quot;&lt;b&gt;Hub.spec()&lt;/b&gt;&lt;br/&gt;kind remote, delay 50 ms&quot;]:::hub
+  f2[&quot;&lt;b&gt;Hub._clock()&lt;/b&gt;&lt;br/&gt;clock of &#x27;station 7&#x27;, filter&lt;br/&gt;SharedObjectClock&quot;]:::hub
+  f3[&quot;&lt;b&gt;Hub._to_time_scale()&lt;/b&gt;&lt;br/&gt;13.950 s, time scale shift 0 s&quot;]:::hub
+  f4[&quot;&lt;b&gt;Hub._by_objects()&lt;/b&gt;&lt;br/&gt;station 7: offset -85.8 ± 6.7 ms,&lt;br/&gt;by objects&lt;br/&gt;&lt;i&gt;→ chart 10&lt;/i&gt;&quot;]:::hub
+  f5[&quot;&lt;b&gt;Hub._by_motion()&lt;/b&gt;&lt;br/&gt;camera/objects: offset&lt;br/&gt;+117.8 ± 5.6 ms, by motion&lt;br/&gt;&lt;i&gt;→ chart 7&lt;/i&gt;&quot;]:::hub
+  f6[&quot;&lt;b&gt;Hub._by_arrival()&lt;/b&gt;&lt;br/&gt;car 12: offset +5.6 ± 14.7 ms, by&lt;br/&gt;arrival&quot;]:::hub
+  f7[&quot;&lt;b&gt;Hub.__init__()&lt;/b&gt;&lt;br/&gt;new Hub&quot;]:::hub
+  f8[&quot;&lt;b&gt;Source.__post_init__()&lt;/b&gt;&lt;br/&gt;settings make sense&quot;]:::map
+  f9[&quot;&lt;b&gt;_SourceClock.__init__()&lt;/b&gt;&lt;br/&gt;new _SourceClock&quot;]:::hub
+  f10[&quot;&lt;b&gt;Hub._start()&lt;/b&gt;&lt;br/&gt;new RemoteClock&quot;]:::hub
+  f11[&quot;&lt;b&gt;Hub._reference()&lt;/b&gt;&lt;br/&gt;compared with &#x27;gyro&#x27;&quot;]:::hub
+  f12[&quot;&lt;b&gt;Hub._remove_inactive()&lt;/b&gt;&lt;br/&gt;6 clocks kept&quot;]:::hub
+  f13[&quot;&lt;b&gt;warm_up()&lt;/b&gt;&lt;br/&gt;compiled parts are loaded&quot;]:::hub
+  you --&gt; f7
+  you --&gt; f8
+  you --&gt; f12
+  you --&gt; f13
+  f0 --&gt; f1
+  f0 --&gt; f2
+  f0 --&gt; f3
+  f0 --&gt; f4
+  f0 --&gt; f5
+  f0 --&gt; f6
+  f0 --&gt; f12
+  f2 --&gt; f9
+  f2 --&gt; f10
+  f6 --&gt; f10
+  f7 --&gt; f2
+  f10 --&gt; f11
+  f13 --&gt; f0
+  f13 --&gt; f7
+  f13 --&gt; f8
+  classDef io fill:#e9edf2,stroke:#5b6b7d,color:#1b1f24
+  classDef hub fill:#ebe5fb,stroke:#6d4bc4,color:#1b1f24
+  classDef own fill:#dff3e8,stroke:#1f8a5b,color:#1b1f24
+  classDef remote fill:#fdeedc,stroke:#c26a12,color:#1b1f24
+  classDef fusion fill:#fde5ea,stroke:#b83250,color:#1b1f24
+  classDef map fill:#e4f0fd,stroke:#2a6fb8,color:#1b1f24
+  classDef you fill:#ffffff,stroke:#1b1f24,color:#1b1f24</pre></div></div><details><summary>The 12 functions of this chart</summary><table>
+<thead>
+<tr>
+<th>Function</th>
+<th>What it does</th>
+<th>Result in the example</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../tuahub/hub.py#L77"><code>Hub.push</code></a></td>
+<td>One message in, the corrected message out.</td>
+<td>station 7: offset -85.8 ± 6.7 ms, by objects</td>
+</tr>
+<tr>
+<td><a href="../tuahub/hub.py#L161"><code>Hub.spec</code></a></td>
+<td>Settings of a source. Names may be patterns such as "bus *".</td>
+<td>kind remote, delay 50 ms</td>
+</tr>
+<tr>
+<td><a href="../tuahub/hub.py#L182"><code>Hub._clock</code></a></td>
+<td>The clock record of a sender. Made at its first message.</td>
+<td>clock of 'station 7', filter SharedObjectClock</td>
+</tr>
+<tr>
+<td><a href="../tuahub/hub.py#L213"><code>Hub._to_time_scale</code></a></td>
+<td>Finds out if a device counts on another time scale, for example from its start.</td>
+<td>13.950 s, time scale shift 0 s</td>
+</tr>
+<tr>
+<td><a href="../tuahub/hub.py#L149"><code>Hub._by_arrival</code></a></td>
+<td>Only a stamp, or motion of a remote sender: asks <code>RemoteClock</code> and, if there is one, the <code>NetworkPath</code>.</td>
+<td>car 12: offset +5.6 ± 14.7 ms, by arrival</td>
+</tr>
+<tr>
+<td><a href="../tuahub/hub.py#L63"><code>Hub.__init__</code></a></td>
+<td>Takes the known sources by name. Everybody else counts as a remote sender.</td>
+<td>new Hub</td>
+</tr>
+<tr>
+<td><a href="../tuahub/messages.py#L58"><code>Source.__post_init__</code></a></td>
+<td>Refuses settings that make no sense.</td>
+<td>settings make sense</td>
+</tr>
+<tr>
+<td><a href="../tuahub/hub.py#L26"><code>_SourceClock.__init__</code></a></td>
+<td>Starts without a filter.</td>
+<td>new _SourceClock</td>
+</tr>
+<tr>
+<td><a href="../tuahub/hub.py#L192"><code>Hub._start</code></a></td>
+<td>Creates the filter that fits the sender.</td>
+<td>new RemoteClock</td>
+</tr>
+<tr>
+<td><a href="../tuahub/hub.py#L204"><code>Hub._reference</code></a></td>
+<td>Which stream is the reference of this sender?</td>
+<td>compared with 'gyro'</td>
+</tr>
+<tr>
+<td><a href="../tuahub/hub.py#L278"><code>Hub._remove_inactive</code></a></td>
+<td>Removes senders that have been silent for long.</td>
+<td>6 clocks kept</td>
+</tr>
+<tr>
+<td><a href="../tuahub/hub.py#L290"><code>warm_up</code></a></td>
+<td>Loads the compiled parts before the first real message.</td>
+<td>compiled parts are loaded</td>
+</tr>
+</tbody>
+</table></details><h3 id="chart-6-own-position-and-own-objects-the-witnesses">Chart 6. Own position and own objects: the witnesses</h3>
+<p>Everything the own sensors see goes on one map. These objects later decide whether another vehicle's clock is right. Own sensors are checked <strong>first</strong>; otherwise their error would be blamed on everybody else.</p><div class="chart"><button type="button">Fit to page</button><div class="view" tabindex="0"><pre class="mermaid">%%{init: {&quot;flowchart&quot;: {&quot;nodeSpacing&quot;: 16, &quot;rankSpacing&quot;: 44, &quot;padding&quot;: 8, &quot;wrappingWidth&quot;: 400}, &quot;themeVariables&quot;: {&quot;fontSize&quot;: &quot;14px&quot;}}}%%
+flowchart LR
+  f0[&quot;&lt;b&gt;EgoPoseHistory.push()&lt;/b&gt;&lt;br/&gt;449 poses held&quot;]:::map
+  f1[&quot;&lt;b&gt;Hub._to_world()&lt;/b&gt;&lt;br/&gt;4 objects, first at (158.99,&lt;br/&gt;8.35) m&quot;]:::hub
+  f2[&quot;&lt;b&gt;EgoPoseHistory.world()&lt;/b&gt;&lt;br/&gt;4 objects on the map, first at&lt;br/&gt;(158.99, 8.35) m&quot;]:::map
+  f3[&quot;&lt;b&gt;EgoPoseHistory.at()&lt;/b&gt;&lt;br/&gt;at (105.97, 35.13) m, yaw 0.22 rad&quot;]:::map
+  f4[&quot;&lt;b&gt;Hub._store_objects()&lt;/b&gt;&lt;br/&gt;4 own objects are witnesses now&quot;]:::hub
+  f5[&quot;&lt;b&gt;EgoObjectTracks.push()&lt;/b&gt;&lt;br/&gt;172 own detections held&quot;]:::remote
+  f6[&quot;&lt;b&gt;EgoPoseHistory.__init__()&lt;/b&gt;&lt;br/&gt;new EgoPoseHistory&quot;]:::map
+  f7[&quot;&lt;b&gt;EgoObjectTracks.__init__()&lt;/b&gt;&lt;br/&gt;new EgoObjectTracks&quot;]:::remote
+  f1 --&gt; f2
+  f2 --&gt; f3
+  f4 --&gt; f5
+  classDef io fill:#e9edf2,stroke:#5b6b7d,color:#1b1f24
+  classDef hub fill:#ebe5fb,stroke:#6d4bc4,color:#1b1f24
+  classDef own fill:#dff3e8,stroke:#1f8a5b,color:#1b1f24
+  classDef remote fill:#fdeedc,stroke:#c26a12,color:#1b1f24
+  classDef fusion fill:#fde5ea,stroke:#b83250,color:#1b1f24
+  classDef map fill:#e4f0fd,stroke:#2a6fb8,color:#1b1f24
+  classDef you fill:#ffffff,stroke:#1b1f24,color:#1b1f24</pre></div></div><details><summary>The 8 functions of this chart</summary><table>
+<thead>
+<tr>
+<th>Function</th>
+<th>What it does</th>
+<th>Result in the example</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../tuahub/ego_pose.py#L18"><code>EgoPoseHistory.push</code></a></td>
+<td>Adds a pose.</td>
+<td>449 poses held</td>
+</tr>
+<tr>
+<td><a href="../tuahub/hub.py#L251"><code>Hub._to_world</code></a></td>
+<td>Objects in world coordinates.</td>
+<td>4 objects, first at (158.99, 8.35) m</td>
+</tr>
+<tr>
+<td><a href="../tuahub/ego_pose.py#L38"><code>EgoPoseHistory.world</code></a></td>
+<td>Turns objects seen from the car into world coordinates.</td>
+<td>4 objects on the map, first at (158.99, 8.35) m</td>
+</tr>
+<tr>
+<td><a href="../tuahub/ego_pose.py#L29"><code>EgoPoseHistory.at</code></a></td>
+<td>Position, yaw angle and their rates at a given time.</td>
+<td>at (105.97, 35.13) m, yaw 0.22 rad</td>
+</tr>
+<tr>
+<td><a href="../tuahub/hub.py#L260"><code>Hub._store_objects</code></a></td>
+<td>Stores objects of own sensors as witnesses, once their time is known well.</td>
+<td>4 own objects are witnesses now</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/shared_objects.py#L41"><code>EgoObjectTracks.push</code></a></td>
+<td>Adds a scan at the right place in time. Scans may come late.</td>
+<td>172 own detections held</td>
+</tr>
+<tr>
+<td><a href="../tuahub/ego_pose.py#L13"><code>EgoPoseHistory.__init__</code></a></td>
+<td>Sets how long poses are kept, and how far from a pose a time may lie.</td>
+<td>new EgoPoseHistory</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/shared_objects.py#L36"><code>EgoObjectTracks.__init__</code></a></td>
+<td>Sets the noise of the own detections and the time spans for position and speed.</td>
+<td>new EgoObjectTracks</td>
+</tr>
+</tbody>
+</table></details><h3 id="chart-7-own-camera-a-normal-message">Chart 7. Own camera, a normal message</h3>
+<p>Two kinds of evidence. The <strong>rhythm</strong> of the stamps (<code>StampMonitor</code>) says whether the clock jumped since the last message. The <strong>motion</strong> (<code>AlignmentTracker</code>) says how far it is off in total. <code>now()</code> joins both. The camera clock is 120 ms ahead, the answer is +119 ± 6 ms.</p><div class="chart"><button type="button">Fit to page</button><div class="view" tabindex="0"><pre class="mermaid">%%{init: {&quot;flowchart&quot;: {&quot;nodeSpacing&quot;: 16, &quot;rankSpacing&quot;: 44, &quot;padding&quot;: 8, &quot;wrappingWidth&quot;: 400}, &quot;themeVariables&quot;: {&quot;fontSize&quot;: &quot;14px&quot;}}}%%
+flowchart LR
+  you([&quot;your program&quot;]):::you
+  f0[&quot;&lt;b&gt;Hub._by_motion()&lt;/b&gt;&lt;br/&gt;camera: offset +117.9 ± 5.6 ms, by&lt;br/&gt;motion&quot;]:::hub
+  f1[&quot;&lt;b&gt;AlignmentTracker.push_remote()&lt;/b&gt;&lt;br/&gt;new estimates: 0, waiting for a&lt;br/&gt;report: 4&quot;]:::own
+  f2[&quot;&lt;b&gt;StampMonitor.push()&lt;/b&gt;&lt;br/&gt;1 report, stories open: 1&quot;]:::own
+  f3[&quot;&lt;b&gt;StampMonitor._plain()&lt;/b&gt;&lt;br/&gt;fits the rhythm&quot;]:::own
+  f4[&quot;&lt;b&gt;StampMonitor._extend()&lt;/b&gt;&lt;br/&gt;grid at 14.120 s, period 80.0 ms&quot;]:::own
+  f5[&quot;&lt;b&gt;StampMonitor._adapt()&lt;/b&gt;&lt;br/&gt;jitter 0.20 ms learned&quot;]:::own
+  f6[&quot;&lt;b&gt;StampMonitor._release()&lt;/b&gt;&lt;br/&gt;time 13.800 s, steps none&quot;]:::own
+  f7[&quot;&lt;b&gt;StampMonitor.regular()&lt;/b&gt;&lt;br/&gt;True&quot;]:::own
+  f8[&quot;&lt;b&gt;StampMonitor.ready()&lt;/b&gt;&lt;br/&gt;True&quot;]:::own
+  f9[&quot;&lt;b&gt;StampMonitor.jitter_std()&lt;/b&gt;&lt;br/&gt;0.20 ms&quot;]:::own
+  f10[&quot;&lt;b&gt;StampMonitor.period_s()&lt;/b&gt;&lt;br/&gt;80.0 ms&quot;]:::own
+  f11[&quot;&lt;b&gt;AlignmentTracker._correct()&lt;/b&gt;&lt;br/&gt;time 13.800 s, open steps 0,&lt;br/&gt;accepted +0.0 ms&quot;]:::own
+  f12[&quot;&lt;b&gt;OffsetFilter.push_remote()&lt;/b&gt;&lt;br/&gt;blocks waiting for the reference:&lt;br/&gt;3&lt;br/&gt;&lt;i&gt;→ chart 8&lt;/i&gt;&quot;]:::own
+  f13[&quot;&lt;b&gt;AlignmentTracker._pair()&lt;/b&gt;&lt;br/&gt;steady filter believed, log&lt;br/&gt;R = 4.7&quot;]:::own
+  f14[&quot;&lt;b&gt;AlignmentTracker.now()&lt;/b&gt;&lt;br/&gt;offset +117.9 ms ± 5.6 ms, jitter&lt;br/&gt;0.2 ms&quot;]:::own
+  f15[&quot;&lt;b&gt;StampMonitor.newest()&lt;/b&gt;&lt;br/&gt;14.120 s on the old grid, doubt&lt;br/&gt;0.0 ms&quot;]:::own
+  f16[&quot;&lt;b&gt;StampMonitor.wander_std()&lt;/b&gt;&lt;br/&gt;0.0 ms&quot;]:::own
+  f17[&quot;&lt;b&gt;StampMonitor.open_step_prob()&lt;/b&gt;&lt;br/&gt;0%&quot;]:::own
+  f18[&quot;&lt;b&gt;AlignmentTracker._base()&lt;/b&gt;&lt;br/&gt;accepted steps +0.0 ms&quot;]:::own
+  f19[&quot;&lt;b&gt;AlignmentTracker._with_delay()&lt;/b&gt;&lt;br/&gt;+117.9 ms ± 5.6 ms&quot;]:::own
+  f20[&quot;&lt;b&gt;StampMonitor.delay()&lt;/b&gt;&lt;br/&gt;arrival minus stamp -70.4 ms&quot;]:::own
+  f21[&quot;&lt;b&gt;blend()&lt;/b&gt;&lt;br/&gt;+117.9 ms ± 5.6 ms&quot;]:::own
+  f22[&quot;&lt;b&gt;Hub.spec()&lt;/b&gt;&lt;br/&gt;kind own, delay 50 ms&quot;]:::hub
+  f23[&quot;&lt;b&gt;Hub._to_world()&lt;/b&gt;&lt;br/&gt;no objects&lt;br/&gt;&lt;i&gt;→ chart 6&lt;/i&gt;&quot;]:::hub
+  f24[&quot;&lt;b&gt;AlignmentTracker.__init__()&lt;/b&gt;&lt;br/&gt;new AlignmentTracker&quot;]:::own
+  f25[&quot;&lt;b&gt;StampMonitor.__init__()&lt;/b&gt;&lt;br/&gt;new StampMonitor&quot;]:::own
+  f26[&quot;&lt;b&gt;StampMonitor._learn()&lt;/b&gt;&lt;br/&gt;2 messages seen, no rhythm yet&quot;]:::own
+  f27[&quot;&lt;b&gt;StampMonitor._explain()&lt;/b&gt;&lt;br/&gt;period 50 ms explains 100%&quot;]:::own
+  you --&gt; f24
+  you --&gt; f25
+  f0 --&gt; f1
+  f0 --&gt; f14
+  f0 --&gt; f22
+  f0 --&gt; f23
+  f1 --&gt; f2
+  f1 --&gt; f11
+  f1 --&gt; f12
+  f1 --&gt; f13
+  f2 --&gt; f3
+  f2 --&gt; f6
+  f2 --&gt; f7
+  f2 --&gt; f26
+  f3 --&gt; f4
+  f3 --&gt; f5
+  f7 --&gt; f8
+  f7 --&gt; f9
+  f7 --&gt; f10
+  f14 --&gt; f8
+  f14 --&gt; f15
+  f14 --&gt; f16
+  f14 --&gt; f17
+  f14 --&gt; f18
+  f14 --&gt; f19
+  f19 --&gt; f20
+  f19 --&gt; f21
+  f26 --&gt; f6
+  f26 --&gt; f27
+  classDef io fill:#e9edf2,stroke:#5b6b7d,color:#1b1f24
+  classDef hub fill:#ebe5fb,stroke:#6d4bc4,color:#1b1f24
+  classDef own fill:#dff3e8,stroke:#1f8a5b,color:#1b1f24
+  classDef remote fill:#fdeedc,stroke:#c26a12,color:#1b1f24
+  classDef fusion fill:#fde5ea,stroke:#b83250,color:#1b1f24
+  classDef map fill:#e4f0fd,stroke:#2a6fb8,color:#1b1f24
+  classDef you fill:#ffffff,stroke:#1b1f24,color:#1b1f24</pre></div></div><details><summary>The 25 functions of this chart</summary><table>
+<thead>
+<tr>
+<th>Function</th>
+<th>What it does</th>
+<th>Result in the example</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../tuahub/hub.py#L105"><code>Hub._by_motion</code></a></td>
+<td>Own sensor with a motion signal: asks <code>AlignmentTracker</code>.</td>
+<td>camera: offset +117.9 ± 5.6 ms, by motion</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/alignment_tracker.py#L90"><code>AlignmentTracker.push_remote</code></a></td>
+<td>Adds a message: stamp and value, and if known the arrival time and a trigger counter.</td>
+<td>new estimates: 0, waiting for a report: 4</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/stamp_monitor.py#L168"><code>StampMonitor.push</code></a></td>
+<td>Adds a message and returns the verdicts that are final.</td>
+<td>1 report, stories open: 1</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/stamp_monitor.py#L294"><code>StampMonitor._plain</code></a></td>
+<td>Shortcut if there is one story and the message fits it.</td>
+<td>fits the rhythm</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/stamp_monitor.py#L384"><code>StampMonitor._extend</code></a></td>
+<td>One story after one more message.</td>
+<td>grid at 14.120 s, period 80.0 ms</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/stamp_monitor.py#L404"><code>StampMonitor._adapt</code></a></td>
+<td>Learns noise, loss rate and phase changes from the best story.</td>
+<td>jitter 0.20 ms learned</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/stamp_monitor.py#L424"><code>StampMonitor._release</code></a></td>
+<td>Final verdict on the oldest waiting message.</td>
+<td>time 13.800 s, steps none</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/stamp_monitor.py#L132"><code>StampMonitor.regular</code></a></td>
+<td>False if there is no usable rhythm. Stamps then pass unchanged.</td>
+<td>True</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/stamp_monitor.py#L114"><code>StampMonitor.ready</code></a></td>
+<td>True once the rhythm is known.</td>
+<td>True</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/stamp_monitor.py#L122"><code>StampMonitor.jitter_std</code></a></td>
+<td>How much the stamps scatter around the rhythm.</td>
+<td>0.20 ms</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/stamp_monitor.py#L118"><code>StampMonitor.period_s</code></a></td>
+<td>Learned time between two messages.</td>
+<td>80.0 ms</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/alignment_tracker.py#L153"><code>AlignmentTracker._correct</code></a></td>
+<td>Takes off the clock steps believed so far and lists the open alternatives.</td>
+<td>time 13.800 s, open steps 0, accepted +0.0 ms</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/alignment_tracker.py#L173"><code>AlignmentTracker._pair</code></a></td>
+<td>Compares both filters, raises the alarm and blends their answers. Rule: <code>R ← (1 + R) · L^0.25</code>.</td>
+<td>steady filter believed, log R = 4.7</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/alignment_tracker.py#L115"><code>AlignmentTracker.now</code></a></td>
+<td>What is known about the newest message right now: offset, shared error, own error. Call it just before fusing.</td>
+<td>offset +117.9 ms ± 5.6 ms, jitter 0.2 ms</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/stamp_monitor.py#L141"><code>StampMonitor.newest</code></a></td>
+<td>Time of the newest message, the doubt about it, and its jitter.</td>
+<td>14.120 s on the old grid, doubt 0.0 ms</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/stamp_monitor.py#L127"><code>StampMonitor.wander_std</code></a></td>
+<td>Slow changes of the delay that stay in the result if the stamp is the arrival time.</td>
+<td>0.0 ms</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/stamp_monitor.py#L137"><code>StampMonitor.open_step_prob</code></a></td>
+<td>Probability of a clock step among the messages not reported yet.</td>
+<td>0%</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/alignment_tracker.py#L166"><code>AlignmentTracker._base</code></a></td>
+<td>Sum of the accepted steps at a given time.</td>
+<td>accepted steps +0.0 ms</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/alignment_tracker.py#L141"><code>AlignmentTracker._with_delay</code></a></td>
+<td>Uses the usual transport delay as one more witness, unless it contradicts the motion.</td>
+<td>+117.9 ms ± 5.6 ms</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/stamp_monitor.py#L153"><code>StampMonitor.delay</code></a></td>
+<td>Usual transport delay minus clock offset, with its std.</td>
+<td>arrival minus stamp -70.4 ms</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/_kernels.py#L266"><code>blend</code></a></td>
+<td>Mean and std of a mixture of two answers.</td>
+<td>+117.9 ms ± 5.6 ms</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/alignment_tracker.py#L63"><code>AlignmentTracker.__init__</code></a></td>
+<td>Builds both filters with one shared memory. Takes the pair model and, if wanted, a <code>StampMonitor</code> and the usual delay.</td>
+<td>new AlignmentTracker</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/stamp_monitor.py#L95"><code>StampMonitor.__init__</code></a></td>
+<td>Sets how often steps, bad stamps and losses are expected, and how long to wait for a verdict.</td>
+<td>new StampMonitor</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/stamp_monitor.py#L205"><code>StampMonitor._learn</code></a></td>
+<td>Finds the period from the first messages.</td>
+<td>2 messages seen, no rhythm yet</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/stamp_monitor.py#L252"><code>StampMonitor._explain</code></a></td>
+<td>How well do the intervals fit as multiples of a period?</td>
+<td>period 50 ms explains 100%</td>
+</tr>
+</tbody>
+</table></details><h3 id="chart-8-the-clock-filter-how-far-is-the-clock-off">Chart 8. The clock filter: how far is the clock off?</h3>
+<p><code>OffsetFilter</code> keeps a probability for every possible clock error, in cells of 40 ms. A gyro message completes a block of camera samples, and <code>bayes_step</code> asks in every cell: if the clock were off by this much, would the camera's turn rate fit the gyro's? There is no window and no correlation.</p><div class="chart"><button type="button">Fit to page</button><div class="view" tabindex="0"><pre class="mermaid">%%{init: {&quot;flowchart&quot;: {&quot;nodeSpacing&quot;: 16, &quot;rankSpacing&quot;: 44, &quot;padding&quot;: 8, &quot;wrappingWidth&quot;: 400}, &quot;themeVariables&quot;: {&quot;fontSize&quot;: &quot;14px&quot;}}}%%
+flowchart LR
+  you([&quot;your program&quot;]):::you
+  f0[&quot;&lt;b&gt;AlignmentTracker.push_reference()&lt;/b&gt;&lt;br/&gt;new estimates: 1&quot;]:::own
+  f1[&quot;&lt;b&gt;AlignmentTracker.reference()&lt;/b&gt;&lt;br/&gt;702 samples held&quot;]:::own
+  f2[&quot;&lt;b&gt;SignalBuffer.push()&lt;/b&gt;&lt;br/&gt;kept: True&quot;]:::own
+  f3[&quot;&lt;b&gt;SignalBuffer.newest()&lt;/b&gt;&lt;br/&gt;14.020 s&quot;]:::own
+  f4[&quot;&lt;b&gt;OffsetFilter._drain()&lt;/b&gt;&lt;br/&gt;blocks worked off: 1, waiting: 2&quot;]:::own
+  f5[&quot;&lt;b&gt;PairModel.width_s()&lt;/b&gt;&lt;br/&gt;80 ms&quot;]:::own
+  f6[&quot;&lt;b&gt;SignalBuffer.oldest()&lt;/b&gt;&lt;br/&gt;0.000 s&quot;]:::own
+  f7[&quot;&lt;b&gt;OffsetFilter.update()&lt;/b&gt;&lt;br/&gt;offset +116.8 ms ± 6.7 ms, mass&lt;br/&gt;1.00&quot;]:::own
+  f8[&quot;&lt;b&gt;SignalBuffer.view()&lt;/b&gt;&lt;br/&gt;703 samples, no copy&quot;]:::own
+  f9[&quot;&lt;b&gt;truncate_below()&lt;/b&gt;&lt;br/&gt;offsets below +65.8 ms are ruled&lt;br/&gt;out&quot;]:::own
+  f10[&quot;&lt;b&gt;bayes_step()&lt;/b&gt;&lt;br/&gt;log likelihood 4.30, outlier 0.5%&quot;]:::own
+  f11[&quot;&lt;b&gt;box()&lt;/b&gt;&lt;br/&gt;mean -0.275, slope -0.119&quot;]:::own
+  f12[&quot;&lt;b&gt;_lookup()&lt;/b&gt;&lt;br/&gt;value -0.270, integral 0.313&quot;]:::own
+  f13[&quot;&lt;b&gt;OffsetFilter.estimate()&lt;/b&gt;&lt;br/&gt;offset +116.8 ms ± 6.7 ms, mass&lt;br/&gt;1.00&quot;]:::own
+  f14[&quot;&lt;b&gt;summarise()&lt;/b&gt;&lt;br/&gt;+116.8 ms ± 6.7 ms, mass 1.00&quot;]:::own
+  f15[&quot;&lt;b&gt;reopen_cells()&lt;/b&gt;&lt;br/&gt;0.13% of the weight may be&lt;br/&gt;anywhere&quot;]:::own
+  f16[&quot;&lt;b&gt;AlignmentTracker._pair()&lt;/b&gt;&lt;br/&gt;steady filter believed, log&lt;br/&gt;R = 4.7, offset +116.8 ms ± 6.7 ms&quot;]:::own
+  f17[&quot;&lt;b&gt;blend()&lt;/b&gt;&lt;br/&gt;+116.8 ms ± 6.7 ms&quot;]:::own
+  f18[&quot;&lt;b&gt;AlignmentTracker._base()&lt;/b&gt;&lt;br/&gt;accepted steps +0.0 ms&quot;]:::own
+  f19[&quot;&lt;b&gt;OffsetFilter.push_remote()&lt;/b&gt;&lt;br/&gt;blocks waiting for the reference:&lt;br/&gt;3&quot;]:::own
+  f20[&quot;&lt;b&gt;OffsetFilter.__init__()&lt;/b&gt;&lt;br/&gt;new OffsetFilter&quot;]:::own
+  f21[&quot;&lt;b&gt;OffsetFilter.reset()&lt;/b&gt;&lt;br/&gt;78 cells, all equally likely&quot;]:::own
+  f22[&quot;&lt;b&gt;OffsetFilter._lock()&lt;/b&gt;&lt;br/&gt;gain and bias start from this&lt;br/&gt;sample&quot;]:::own
+  f23[&quot;&lt;b&gt;init_cells()&lt;/b&gt;&lt;br/&gt;78 cells set&quot;]:::own
+  f24[&quot;&lt;b&gt;shift_cells()&lt;/b&gt;&lt;br/&gt;steps of -80.0 ms with p = 8.2e-05&quot;]:::own
+  f25[&quot;&lt;b&gt;SignalBuffer.__init__()&lt;/b&gt;&lt;br/&gt;new SignalBuffer&quot;]:::own
+  you --&gt; f20
+  f0 --&gt; f1
+  f0 --&gt; f2
+  f0 --&gt; f4
+  f0 --&gt; f16
+  f2 --&gt; f3
+  f4 --&gt; f3
+  f4 --&gt; f5
+  f4 --&gt; f6
+  f4 --&gt; f7
+  f7 --&gt; f5
+  f7 --&gt; f8
+  f7 --&gt; f9
+  f7 --&gt; f10
+  f7 --&gt; f13
+  f7 --&gt; f22
+  f7 --&gt; f24
+  f10 --&gt; f11
+  f10 --&gt; f15
+  f11 --&gt; f12
+  f13 --&gt; f14
+  f16 --&gt; f17
+  f16 --&gt; f18
+  f19 --&gt; f4
+  f20 --&gt; f21
+  f20 --&gt; f25
+  f22 --&gt; f5
+  f22 --&gt; f23
+  f23 --&gt; f11
+  classDef io fill:#e9edf2,stroke:#5b6b7d,color:#1b1f24
+  classDef hub fill:#ebe5fb,stroke:#6d4bc4,color:#1b1f24
+  classDef own fill:#dff3e8,stroke:#1f8a5b,color:#1b1f24
+  classDef remote fill:#fdeedc,stroke:#c26a12,color:#1b1f24
+  classDef fusion fill:#fde5ea,stroke:#b83250,color:#1b1f24
+  classDef map fill:#e4f0fd,stroke:#2a6fb8,color:#1b1f24
+  classDef you fill:#ffffff,stroke:#1b1f24,color:#1b1f24</pre></div></div><details><summary>The 26 functions of this chart</summary><table>
+<thead>
+<tr>
+<th>Function</th>
+<th>What it does</th>
+<th>Result in the example</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../tuahub/onboard/alignment_tracker.py#L86"><code>AlignmentTracker.push_reference</code></a></td>
+<td>Adds a sample of the car's own motion.</td>
+<td>new estimates: 1</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/alignment_tracker.py#L82"><code>AlignmentTracker.reference</code></a></td>
+<td>The shared memory with the car's own motion.</td>
+<td>702 samples held</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/signal_buffer.py#L40"><code>SignalBuffer.push</code></a></td>
+<td>Adds one sample. Values that are not finite, repeated or out of order are dropped and counted.</td>
+<td>kept: True</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/signal_buffer.py#L33"><code>SignalBuffer.newest</code></a></td>
+<td>Time of the newest sample.</td>
+<td>14.020 s</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/offset_filter.py#L129"><code>OffsetFilter._drain</code></a></td>
+<td>Works off waiting samples as soon as the car's own motion reaches far enough.</td>
+<td>blocks worked off: 1, waiting: 2</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/offset_filter.py#L43"><code>PairModel.width_s</code></a></td>
+<td>Time that one averaged sample covers: <code>support_s + block_s</code>.</td>
+<td>80 ms</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/signal_buffer.py#L37"><code>SignalBuffer.oldest</code></a></td>
+<td>Time of the oldest sample.</td>
+<td>0.000 s</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/offset_filter.py#L139"><code>OffsetFilter.update</code></a></td>
+<td>One step of the filter: move by possible clock steps, cut off impossible offsets, then weigh all cells with the new sample.</td>
+<td>offset +116.8 ms ± 6.7 ms, mass 1.00</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/signal_buffer.py#L70"><code>SignalBuffer.view</code></a></td>
+<td>Gives time, value and running integral of everything held, without copying.</td>
+<td>703 samples, no copy</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/_kernels.py#L146"><code>truncate_below</code></a></td>
+<td>Removes offsets that are impossible, because nothing arrives before it was measured.</td>
+<td>offsets below +65.8 ms are ruled out</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/_kernels.py#L162"><code>bayes_step</code></a></td>
+<td>Weighs every offset with one new sample. Outliers count little.</td>
+<td>log likelihood 4.30, outlier 0.5%</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/_kernels.py#L46"><code>box</code></a></td>
+<td>Mean of a signal over a time span, and its slope. The slope is what makes a delay visible.</td>
+<td>mean -0.275, slope -0.119</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/_kernels.py#L26"><code>_lookup</code></a></td>
+<td>Value and running integral of a signal at one moment.</td>
+<td>value -0.270, integral 0.313</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/offset_filter.py#L177"><code>OffsetFilter.estimate</code></a></td>
+<td>Mean, std and mass over all cells.</td>
+<td>offset +116.8 ms ± 6.7 ms, mass 1.00</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/_kernels.py#L226"><code>summarise</code></a></td>
+<td>Mean, std and mass from all cells.</td>
+<td>+116.8 ms ± 6.7 ms, mass 1.00</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/_kernels.py#L73"><code>reopen_cells</code></a></td>
+<td>A clock step to any offset may have happened. Spreads a little probability over all cells.</td>
+<td>0.13% of the weight may be anywhere</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/alignment_tracker.py#L173"><code>AlignmentTracker._pair</code></a></td>
+<td>Compares both filters, raises the alarm and blends their answers. Rule: <code>R ← (1 + R) · L^0.25</code>.</td>
+<td>steady filter believed, log R = 4.7, offset +116.8 ms ± 6.7 ms</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/_kernels.py#L266"><code>blend</code></a></td>
+<td>Mean and std of a mixture of two answers.</td>
+<td>+116.8 ms ± 6.7 ms</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/alignment_tracker.py#L166"><code>AlignmentTracker._base</code></a></td>
+<td>Sum of the accepted steps at a given time.</td>
+<td>accepted steps +0.0 ms</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/offset_filter.py#L109"><code>OffsetFilter.push_remote</code></a></td>
+<td>Adds a sample of the other sensor. Also takes its jitter, possible clock steps and the smallest possible offset.</td>
+<td>blocks waiting for the reference: 3</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/offset_filter.py#L61"><code>OffsetFilter.__init__</code></a></td>
+<td>Builds the cells. Sets how often clock steps, drift and outliers are expected.</td>
+<td>new OffsetFilter</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/offset_filter.py#L88"><code>OffsetFilter.reset</code></a></td>
+<td>Forgets everything: all offsets are equally likely again.</td>
+<td>78 cells, all equally likely</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/offset_filter.py#L165"><code>OffsetFilter._lock</code></a></td>
+<td>Starts gain and bias again from one sample. The offset can be kept.</td>
+<td>gain and bias start from this sample</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/_kernels.py#L54"><code>init_cells</code></a></td>
+<td>First values for gain, bias and drift from one sample.</td>
+<td>78 cells set</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/_kernels.py#L108"><code>shift_cells</code></a></td>
+<td>A clock step of a known size may have happened. Moves part of the probability by that size.</td>
+<td>steps of -80.0 ms with p = 8.2e-05</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/signal_buffer.py#L23"><code>SignalBuffer.__init__</code></a></td>
+<td>Sets how many seconds are kept, and the first size of the memory.</td>
+<td>new SignalBuffer</td>
+</tr>
+</tbody>
+</table></details><h3 id="chart-9-the-camera-clock-jumps-the-first-message-after-it">Chart 9. The camera clock jumps: the first message after it</h3>
+<p>At 20 s the camera clock jumps by another 80 ms. The stamp says 20.200 s, the rhythm expected 20.120 s, and the message arrived on time. <code>_branch</code> therefore keeps several stories open. One message cannot tell a single bad stamp from a clock step, but in both stories this stamp is 80 ms too far ahead. So <strong>this very message</strong> is already answered with +198.5 ± 6.2 ms; the truth is +200 ms. The next messages decide which story is true.</p><div class="chart"><button type="button">Fit to page</button><div class="view" tabindex="0"><pre class="mermaid">%%{init: {&quot;flowchart&quot;: {&quot;nodeSpacing&quot;: 16, &quot;rankSpacing&quot;: 44, &quot;padding&quot;: 8, &quot;wrappingWidth&quot;: 400}, &quot;themeVariables&quot;: {&quot;fontSize&quot;: &quot;14px&quot;}}}%%
+flowchart LR
+  f0[&quot;&lt;b&gt;StampMonitor.push()&lt;/b&gt;&lt;br/&gt;1 report, stories open: 5&quot;]:::own
+  f1[&quot;&lt;b&gt;StampMonitor._plain()&lt;/b&gt;&lt;br/&gt;does not fit: ask _branch&quot;]:::own
+  f2[&quot;&lt;b&gt;StampMonitor._branch()&lt;/b&gt;&lt;br/&gt;15 explanations tried, 5 kept,&lt;br/&gt;best p = 0.98, kind bad stamp&quot;]:::own
+  f3[&quot;&lt;b&gt;StampMonitor._tick_prior()&lt;/b&gt;&lt;br/&gt;2 periods passed: p = 0.00058&quot;]:::own
+  f4[&quot;&lt;b&gt;StampMonitor._late_density()&lt;/b&gt;&lt;br/&gt;-89.2 ms later than usual: density&lt;br/&gt;0.0018&quot;]:::own
+  f5[&quot;&lt;b&gt;_cauchy()&lt;/b&gt;&lt;br/&gt;density with long tails&quot;]:::own
+  f6[&quot;&lt;b&gt;StampMonitor._extend()&lt;/b&gt;&lt;br/&gt;grid at 20.120 s, period 80.0 ms&quot;]:::own
+  f7[&quot;&lt;b&gt;StampMonitor._adapt()&lt;/b&gt;&lt;br/&gt;jitter 0.20 ms learned&quot;]:::own
+  f8[&quot;&lt;b&gt;StampMonitor._release()&lt;/b&gt;&lt;br/&gt;time 19.800 s, steps none&quot;]:::own
+  f9[&quot;&lt;b&gt;StampMonitor.jitter_std()&lt;/b&gt;&lt;br/&gt;0.20 ms&quot;]:::own
+  f10[&quot;&lt;b&gt;StampMonitor.regular()&lt;/b&gt;&lt;br/&gt;True&quot;]:::own
+  f11[&quot;&lt;b&gt;StampMonitor.ready()&lt;/b&gt;&lt;br/&gt;True&quot;]:::own
+  f12[&quot;&lt;b&gt;StampMonitor.period_s()&lt;/b&gt;&lt;br/&gt;80.0 ms&quot;]:::own
+  f13[&quot;&lt;b&gt;AlignmentTracker.now()&lt;/b&gt;&lt;br/&gt;offset +198.5 ms ± 6.2 ms, jitter&lt;br/&gt;0.2 ms&quot;]:::own
+  f14[&quot;&lt;b&gt;StampMonitor.newest()&lt;/b&gt;&lt;br/&gt;20.120 s on the old grid, doubt&lt;br/&gt;5.4 ms&quot;]:::own
+  f15[&quot;&lt;b&gt;StampMonitor.wander_std()&lt;/b&gt;&lt;br/&gt;0.0 ms&quot;]:::own
+  f16[&quot;&lt;b&gt;StampMonitor.open_step_prob()&lt;/b&gt;&lt;br/&gt;1%&quot;]:::own
+  f17[&quot;&lt;b&gt;AlignmentTracker._base()&lt;/b&gt;&lt;br/&gt;accepted steps +0.0 ms&quot;]:::own
+  f18[&quot;&lt;b&gt;AlignmentTracker._with_delay()&lt;/b&gt;&lt;br/&gt;+118.9 ms ± 6.2 ms&quot;]:::own
+  f19[&quot;&lt;b&gt;StampMonitor.delay()&lt;/b&gt;&lt;br/&gt;arrival minus stamp -69.4 ms&quot;]:::own
+  f20[&quot;&lt;b&gt;blend()&lt;/b&gt;&lt;br/&gt;+118.9 ms ± 6.2 ms&quot;]:::own
+  f0 --&gt; f1
+  f0 --&gt; f2
+  f0 --&gt; f8
+  f0 --&gt; f10
+  f2 --&gt; f3
+  f2 --&gt; f4
+  f2 --&gt; f5
+  f2 --&gt; f6
+  f2 --&gt; f7
+  f4 --&gt; f5
+  f8 --&gt; f9
+  f10 --&gt; f9
+  f10 --&gt; f11
+  f10 --&gt; f12
+  f13 --&gt; f11
+  f13 --&gt; f14
+  f13 --&gt; f15
+  f13 --&gt; f16
+  f13 --&gt; f17
+  f13 --&gt; f18
+  f18 --&gt; f19
+  f18 --&gt; f20
+  classDef io fill:#e9edf2,stroke:#5b6b7d,color:#1b1f24
+  classDef hub fill:#ebe5fb,stroke:#6d4bc4,color:#1b1f24
+  classDef own fill:#dff3e8,stroke:#1f8a5b,color:#1b1f24
+  classDef remote fill:#fdeedc,stroke:#c26a12,color:#1b1f24
+  classDef fusion fill:#fde5ea,stroke:#b83250,color:#1b1f24
+  classDef map fill:#e4f0fd,stroke:#2a6fb8,color:#1b1f24
+  classDef you fill:#ffffff,stroke:#1b1f24,color:#1b1f24</pre></div></div><details><summary>The 21 functions of this chart</summary><table>
+<thead>
+<tr>
+<th>Function</th>
+<th>What it does</th>
+<th>Result in the example</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../tuahub/onboard/stamp_monitor.py#L168"><code>StampMonitor.push</code></a></td>
+<td>Adds a message and returns the verdicts that are final.</td>
+<td>1 report, stories open: 5</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/stamp_monitor.py#L294"><code>StampMonitor._plain</code></a></td>
+<td>Shortcut if there is one story and the message fits it.</td>
+<td>does not fit: ask _branch</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/stamp_monitor.py#L315"><code>StampMonitor._branch</code></a></td>
+<td>Splits every story into all possible explanations of the new message.</td>
+<td>15 explanations tried, 5 kept, best p = 0.98, kind bad stamp</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/stamp_monitor.py#L268"><code>StampMonitor._tick_prior</code></a></td>
+<td>How usual is it that so many periods pass between two messages?</td>
+<td>2 periods passed: p = 0.00058</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/stamp_monitor.py#L281"><code>StampMonitor._late_density</code></a></td>
+<td>How likely is this transport delay: on time, late, or odd?</td>
+<td>-89.2 ms later than usual: density 0.0018</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/stamp_monitor.py#L44"><code>_cauchy</code></a></td>
+<td>Density with heavy tails, for the size of a change.</td>
+<td>density with long tails</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/stamp_monitor.py#L384"><code>StampMonitor._extend</code></a></td>
+<td>One story after one more message.</td>
+<td>grid at 20.120 s, period 80.0 ms</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/stamp_monitor.py#L404"><code>StampMonitor._adapt</code></a></td>
+<td>Learns noise, loss rate and phase changes from the best story.</td>
+<td>jitter 0.20 ms learned</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/stamp_monitor.py#L424"><code>StampMonitor._release</code></a></td>
+<td>Final verdict on the oldest waiting message.</td>
+<td>time 19.800 s, steps none</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/stamp_monitor.py#L122"><code>StampMonitor.jitter_std</code></a></td>
+<td>How much the stamps scatter around the rhythm.</td>
+<td>0.20 ms</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/stamp_monitor.py#L132"><code>StampMonitor.regular</code></a></td>
+<td>False if there is no usable rhythm. Stamps then pass unchanged.</td>
+<td>True</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/stamp_monitor.py#L114"><code>StampMonitor.ready</code></a></td>
+<td>True once the rhythm is known.</td>
+<td>True</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/stamp_monitor.py#L118"><code>StampMonitor.period_s</code></a></td>
+<td>Learned time between two messages.</td>
+<td>80.0 ms</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/alignment_tracker.py#L115"><code>AlignmentTracker.now</code></a></td>
+<td>What is known about the newest message right now: offset, shared error, own error. Call it just before fusing.</td>
+<td>offset +198.5 ms ± 6.2 ms, jitter 0.2 ms</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/stamp_monitor.py#L141"><code>StampMonitor.newest</code></a></td>
+<td>Time of the newest message, the doubt about it, and its jitter.</td>
+<td>20.120 s on the old grid, doubt 5.4 ms</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/stamp_monitor.py#L127"><code>StampMonitor.wander_std</code></a></td>
+<td>Slow changes of the delay that stay in the result if the stamp is the arrival time.</td>
+<td>0.0 ms</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/stamp_monitor.py#L137"><code>StampMonitor.open_step_prob</code></a></td>
+<td>Probability of a clock step among the messages not reported yet.</td>
+<td>1%</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/alignment_tracker.py#L166"><code>AlignmentTracker._base</code></a></td>
+<td>Sum of the accepted steps at a given time.</td>
+<td>accepted steps +0.0 ms</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/alignment_tracker.py#L141"><code>AlignmentTracker._with_delay</code></a></td>
+<td>Uses the usual transport delay as one more witness, unless it contradicts the motion.</td>
+<td>+118.9 ms ± 6.2 ms</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/stamp_monitor.py#L153"><code>StampMonitor.delay</code></a></td>
+<td>Usual transport delay minus clock offset, with its std.</td>
+<td>arrival minus stamp -69.4 ms</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/_kernels.py#L266"><code>blend</code></a></td>
+<td>Mean and std of a mixture of two answers.</td>
+<td>+118.9 ms ± 6.2 ms</td>
+</tr>
+</tbody>
+</table></details><h3 id="chart-10-another-vehicle-or-a-roadside-unit-that-sends-objects">Chart 10. Another vehicle or a roadside unit that sends objects</h3>
+<p>The station and the own car see the same objects. If they lie in a different place, there are three possible reasons: the clock, the network or the position of the station. <code>SharedObjectClock</code> keeps an explanation for each. A clock error moves only what is driving, a position error moves everything. The clock is −80 ms, the answer is −84 ± 8 ms.</p><div class="chart"><button type="button">Fit to page</button><div class="view" tabindex="0"><pre class="mermaid">%%{init: {&quot;flowchart&quot;: {&quot;nodeSpacing&quot;: 16, &quot;rankSpacing&quot;: 44, &quot;padding&quot;: 8, &quot;wrappingWidth&quot;: 400}, &quot;themeVariables&quot;: {&quot;fontSize&quot;: &quot;14px&quot;}}}%%
+flowchart LR
+  f0[&quot;&lt;b&gt;Hub._by_objects()&lt;/b&gt;&lt;br/&gt;station 7: offset -85.8 ± 6.7 ms,&lt;br/&gt;by objects&quot;]:::hub
+  f1[&quot;&lt;b&gt;Hub._to_world()&lt;/b&gt;&lt;br/&gt;5 objects, first at (158.26,&lt;br/&gt;8.04) m&lt;br/&gt;&lt;i&gt;→ chart 6&lt;/i&gt;&quot;]:::hub
+  f2[&quot;&lt;b&gt;SharedObjectClock.push()&lt;/b&gt;&lt;br/&gt;offset -85.8 ms ± 6.7 ms, position&lt;br/&gt;error (0.74, -0.38) m&quot;]:::remote
+  f3[&quot;&lt;b&gt;SharedObjectClock._branch()&lt;/b&gt;&lt;br/&gt;13 explanations&quot;]:::remote
+  f4[&quot;&lt;b&gt;SharedObjectClock._known()&lt;/b&gt;&lt;br/&gt;10 explanations, delay &amp;gt;= 0&quot;]:::remote
+  f5[&quot;&lt;b&gt;enforce_causality()&lt;/b&gt;&lt;br/&gt;smallest delay kept above 0&quot;]:::remote
+  f6[&quot;&lt;b&gt;_log_cdf()&lt;/b&gt;&lt;br/&gt;-0.000&quot;]:::remote
+  f7[&quot;&lt;b&gt;SharedObjectClock._update_from_arrival()&lt;/b&gt;&lt;br/&gt;13 explanations weighed with the&lt;br/&gt;arrival time&quot;]:::remote
+  f8[&quot;&lt;b&gt;update_from_arrival()&lt;/b&gt;&lt;br/&gt;stamp - arrival -133.3 ms weighed&quot;]:::remote
+  f9[&quot;&lt;b&gt;SharedObjectClock._update_from_objects()&lt;/b&gt;&lt;br/&gt;4 shared objects found&quot;]:::remote
+  f10[&quot;&lt;b&gt;SharedObjectClock._answer()&lt;/b&gt;&lt;br/&gt;best explanation 100%&quot;]:::remote
+  f11[&quot;&lt;b&gt;fit_tracks()&lt;/b&gt;&lt;br/&gt;4 own objects at that moment&quot;]:::remote
+  f12[&quot;&lt;b&gt;match_objects()&lt;/b&gt;&lt;br/&gt;4 pairs&quot;]:::remote
+  f13[&quot;&lt;b&gt;SharedObjectClock._columns()&lt;/b&gt;&lt;br/&gt;8 own tracks remembered&quot;]:::remote
+  f14[&quot;&lt;b&gt;update_from_objects()&lt;/b&gt;&lt;br/&gt;13 explanations updated with 4&lt;br/&gt;objects&quot;]:::remote
+  f15[&quot;&lt;b&gt;_solve()&lt;/b&gt;&lt;br/&gt;log determinant 17.62&quot;]:::remote
+  f16[&quot;&lt;b&gt;SharedObjectClock._prune()&lt;/b&gt;&lt;br/&gt;10 explanations kept&quot;]:::remote
+  f17[&quot;&lt;b&gt;SharedObjectClock.now()&lt;/b&gt;&lt;br/&gt;offset -85.8 ms ± 6.7 ms, position&lt;br/&gt;error (0.74, -0.38) m, 4 shared&lt;br/&gt;objects&quot;]:::remote
+  f18[&quot;&lt;b&gt;Hub._observe_path()&lt;/b&gt;&lt;br/&gt;no common network&quot;]:::hub
+  f19[&quot;&lt;b&gt;SharedObjectClock.correct_positions()&lt;/b&gt;&lt;br/&gt;5 objects moved, first to (157.52,&lt;br/&gt;8.43) m&quot;]:::remote
+  f20[&quot;&lt;b&gt;Hub.cause()&lt;/b&gt;&lt;br/&gt;clock 100%, network 0%, position&lt;br/&gt;0%&quot;]:::hub
+  f21[&quot;&lt;b&gt;Hub.spec()&lt;/b&gt;&lt;br/&gt;kind remote, delay 50 ms&quot;]:::hub
+  f22[&quot;&lt;b&gt;SharedObjectClock.change_probabilities()&lt;/b&gt;&lt;br/&gt;clock 100%, network 0%, position&lt;br/&gt;0%&quot;]:::remote
+  f23[&quot;&lt;b&gt;SharedObjectClock.weights()&lt;/b&gt;&lt;br/&gt;best explanation 100%&quot;]:::remote
+  f24[&quot;&lt;b&gt;SharedObjectClock.__init__()&lt;/b&gt;&lt;br/&gt;new SharedObjectClock&quot;]:::remote
+  f0 --&gt; f1
+  f0 --&gt; f2
+  f0 --&gt; f18
+  f0 --&gt; f19
+  f0 --&gt; f24
+  f2 --&gt; f3
+  f2 --&gt; f7
+  f2 --&gt; f9
+  f2 --&gt; f16
+  f2 --&gt; f17
+  f3 --&gt; f4
+  f4 --&gt; f5
+  f5 --&gt; f6
+  f7 --&gt; f4
+  f7 --&gt; f8
+  f8 --&gt; f6
+  f9 --&gt; f10
+  f9 --&gt; f11
+  f9 --&gt; f12
+  f9 --&gt; f13
+  f9 --&gt; f14
+  f10 --&gt; f4
+  f14 --&gt; f15
+  f16 --&gt; f4
+  f17 --&gt; f10
+  f19 --&gt; f10
+  f20 --&gt; f21
+  f20 --&gt; f22
+  f22 --&gt; f23
+  f23 --&gt; f10
+  classDef io fill:#e9edf2,stroke:#5b6b7d,color:#1b1f24
+  classDef hub fill:#ebe5fb,stroke:#6d4bc4,color:#1b1f24
+  classDef own fill:#dff3e8,stroke:#1f8a5b,color:#1b1f24
+  classDef remote fill:#fdeedc,stroke:#c26a12,color:#1b1f24
+  classDef fusion fill:#fde5ea,stroke:#b83250,color:#1b1f24
+  classDef map fill:#e4f0fd,stroke:#2a6fb8,color:#1b1f24
+  classDef you fill:#ffffff,stroke:#1b1f24,color:#1b1f24</pre></div></div><details><summary>The 24 functions of this chart</summary><table>
+<thead>
+<tr>
+<th>Function</th>
+<th>What it does</th>
+<th>Result in the example</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../tuahub/hub.py#L121"><code>Hub._by_objects</code></a></td>
+<td>Message with objects: asks <code>SharedObjectClock</code> or <code>LateMessageClock</code> and corrects the objects.</td>
+<td>station 7: offset -85.8 ± 6.7 ms, by objects</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/shared_objects.py#L117"><code>SharedObjectClock.push</code></a></td>
+<td>Adds a message with its objects and returns the answer.</td>
+<td>offset -85.8 ms ± 6.7 ms, position error (0.74, -0.38) m</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/shared_objects.py#L139"><code>SharedObjectClock._branch</code></a></td>
+<td>Each explanation may also have changed since the last message: clock, network or position.</td>
+<td>13 explanations</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/shared_objects.py#L208"><code>SharedObjectClock._known</code></a></td>
+<td>States and weights, given that the smallest delay cannot be negative.</td>
+<td>10 explanations, delay &gt;= 0</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/_kernels.py#L128"><code>enforce_causality</code></a></td>
+<td>Takes into account that the smallest delay cannot be below zero.</td>
+<td>smallest delay kept above 0</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/_kernels.py#L93"><code>_log_cdf</code></a></td>
+<td>Logarithm of the normal distribution function, also far out.</td>
+<td>-0.000</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/shared_objects.py#L157"><code>SharedObjectClock._update_from_arrival</code></a></td>
+<td>Uses the arrival time.</td>
+<td>13 explanations weighed with the arrival time</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/_kernels.py#L101"><code>update_from_arrival</code></a></td>
+<td>How well does each explanation fit the arrival time?</td>
+<td>stamp - arrival -133.3 ms weighed</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/shared_objects.py#L176"><code>SharedObjectClock._update_from_objects</code></a></td>
+<td>Pairs reported with own objects and uses the difference.</td>
+<td>4 shared objects found</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/shared_objects.py#L212"><code>SharedObjectClock._answer</code></a></td>
+<td>Weights, states and errors of all explanations.</td>
+<td>best explanation 100%</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/_kernels.py#L17"><code>fit_tracks</code></a></td>
+<td>Position and speed of every own object at a given time, from its detections.</td>
+<td>4 own objects at that moment</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/_kernels.py#L72"><code>match_objects</code></a></td>
+<td>Finds which reported and own objects are the same: nearest to each other and close enough.</td>
+<td>4 pairs</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/shared_objects.py#L165"><code>SharedObjectClock._columns</code></a></td>
+<td>Finds the memory of wrong pairs for given objects.</td>
+<td>8 own tracks remembered</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/_kernels.py#L176"><code>update_from_objects</code></a></td>
+<td>How well does each explanation fit the shared objects, and which pairs are wrong?</td>
+<td>13 explanations updated with 4 objects</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/_kernels.py#L147"><code>_solve</code></a></td>
+<td>Solves a small set of linear equations.</td>
+<td>log determinant 17.62</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/shared_objects.py#L193"><code>SharedObjectClock._prune</code></a></td>
+<td>Keeps only the likely explanations.</td>
+<td>10 explanations kept</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/shared_objects.py#L221"><code>SharedObjectClock.now</code></a></td>
+<td>Mixes all explanations into one answer.</td>
+<td>offset -85.8 ms ± 6.7 ms, position error (0.74, -0.38) m, 4 shared objects</td>
+</tr>
+<tr>
+<td><a href="../tuahub/hub.py#L271"><code>Hub._observe_path</code></a></td>
+<td>Tells the network path about this message.</td>
+<td>no common network</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/shared_objects.py#L250"><code>SharedObjectClock.correct_positions</code></a></td>
+<td>Corrected positions of many objects, with covariance.</td>
+<td>5 objects moved, first to (157.52, 8.43) m</td>
+</tr>
+<tr>
+<td><a href="../tuahub/hub.py#L168"><code>Hub.cause</code></a></td>
+<td>Probability that the clock, the network or the position of a source changed in the last seconds.</td>
+<td>clock 100%, network 0%, position 0%</td>
+</tr>
+<tr>
+<td><a href="../tuahub/hub.py#L161"><code>Hub.spec</code></a></td>
+<td>Settings of a source. Names may be patterns such as "bus *".</td>
+<td>kind remote, delay 50 ms</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/shared_objects.py#L228"><code>SharedObjectClock.change_probabilities</code></a></td>
+<td>Probability that the clock, the network or the position has changed recently.</td>
+<td>clock 100%, network 0%, position 0%</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/shared_objects.py#L218"><code>SharedObjectClock.weights</code></a></td>
+<td>Probability of each explanation.</td>
+<td>best explanation 100%</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/shared_objects.py#L91"><code>SharedObjectClock.__init__</code></a></td>
+<td>Takes the own tracks and first beliefs. Arrival times, objects or clock can be switched off for comparison.</td>
+<td>new SharedObjectClock</td>
+</tr>
+</tbody>
+</table></details><h3 id="chart-11-a-sender-with-a-bare-time-stamp">Chart 11. A sender with a bare time stamp</h3>
+<p>Here only the times are left. No message arrives before it was sent, so the fastest message so far limits the clock error (<code>causal_offset</code>). After a jump the open question is: did the clock go back, or did the network get slower? <code>NetworkPath</code> asks the other senders on the same network. The clock is −70 ms after its jump, the answer is −52 ± 38 ms: right, but far less exact than with objects.</p><div class="chart"><button type="button">Fit to page</button><div class="view" tabindex="0"><pre class="mermaid">%%{init: {&quot;flowchart&quot;: {&quot;nodeSpacing&quot;: 16, &quot;rankSpacing&quot;: 44, &quot;padding&quot;: 8, &quot;wrappingWidth&quot;: 400}, &quot;themeVariables&quot;: {&quot;fontSize&quot;: &quot;14px&quot;}}}%%
+flowchart LR
+  you([&quot;your program&quot;]):::you
+  f0[&quot;&lt;b&gt;Hub._by_arrival()&lt;/b&gt;&lt;br/&gt;car 12: offset -53.4 ± 39.3 ms, by&lt;br/&gt;arrival&quot;]:::hub
+  f1[&quot;&lt;b&gt;RemoteClock.push_remote()&lt;/b&gt;&lt;br/&gt;fastest message: stamp - arrival&lt;br/&gt;-20.6 ms&quot;]:::remote
+  f2[&quot;&lt;b&gt;ArrivalMonitor.push()&lt;/b&gt;&lt;br/&gt;1 report, best stamp - arrival&lt;br/&gt;-20.5 ms&quot;]:::remote
+  f3[&quot;&lt;b&gt;ArrivalMonitor._weigh()&lt;/b&gt;&lt;br/&gt;open change: 0%&quot;]:::remote
+  f4[&quot;&lt;b&gt;ArrivalMonitor._is_clock()&lt;/b&gt;&lt;br/&gt;a fall is the clock: 25%&quot;]:::remote
+  f5[&quot;&lt;b&gt;ArrivalMonitor._slow()&lt;/b&gt;&lt;br/&gt;99 ms&quot;]:::remote
+  f6[&quot;&lt;b&gt;_posterior()&lt;/b&gt;&lt;br/&gt;something changed: 0%&quot;]:::remote
+  f7[&quot;&lt;b&gt;ArrivalMonitor._release()&lt;/b&gt;&lt;br/&gt;steps none&quot;]:::remote
+  f8[&quot;&lt;b&gt;ArrivalMonitor._settle()&lt;/b&gt;&lt;br/&gt;80 delays known&quot;]:::remote
+  f9[&quot;&lt;b&gt;ArrivalMonitor._fit()&lt;/b&gt;&lt;br/&gt;spread 17 ms learned&quot;]:::remote
+  f10[&quot;&lt;b&gt;_density()&lt;/b&gt;&lt;br/&gt;table with 2000 steps of 2 ms&quot;]:::remote
+  f11[&quot;&lt;b&gt;Hub._observe_path()&lt;/b&gt;&lt;br/&gt;3 senders on this network&quot;]:::hub
+  f12[&quot;&lt;b&gt;NetworkPath.__init__()&lt;/b&gt;&lt;br/&gt;new network path&quot;]:::remote
+  f13[&quot;&lt;b&gt;NetworkPath.observe()&lt;/b&gt;&lt;br/&gt;124 ms slower than its fastest&quot;]:::remote
+  f14[&quot;&lt;b&gt;RemoteClock.fallen()&lt;/b&gt;&lt;br/&gt;98 ms slower than usual&quot;]:::remote
+  f15[&quot;&lt;b&gt;NetworkPath.clock_step_probability()&lt;/b&gt;&lt;br/&gt;it was the clock: 77%&quot;]:::remote
+  f16[&quot;&lt;b&gt;RemoteClock.now()&lt;/b&gt;&lt;br/&gt;offset -53.4 ms ± 39.3 ms (right&lt;br/&gt;31%, ahead 9%, back 60%)&quot;]:::remote
+  f17[&quot;&lt;b&gt;_log_normal()&lt;/b&gt;&lt;br/&gt;1.92&quot;]:::remote
+  f18[&quot;&lt;b&gt;RemoteClock.now.seen()&lt;/b&gt;&lt;br/&gt;no motion to compare&quot;]:::remote
+  f19[&quot;&lt;b&gt;RemoteClock.now.joined()&lt;/b&gt;&lt;br/&gt;+29.4 ms ± 20.0 ms&quot;]:::remote
+  f20[&quot;&lt;b&gt;causal_offset()&lt;/b&gt;&lt;br/&gt;-53.4 ms ± 39.3 ms, bound&lt;br/&gt;-144.9 ms&quot;]:::remote
+  f21[&quot;&lt;b&gt;RemoteClock.__init__()&lt;/b&gt;&lt;br/&gt;new RemoteClock&quot;]:::remote
+  f22[&quot;&lt;b&gt;ArrivalMonitor.__init__()&lt;/b&gt;&lt;br/&gt;new ArrivalMonitor&quot;]:::remote
+  f23[&quot;&lt;b&gt;NetworkPath.forget()&lt;/b&gt;&lt;br/&gt;sender removed&quot;]:::remote
+  you --&gt; f22
+  f0 --&gt; f1
+  f0 --&gt; f11
+  f0 --&gt; f14
+  f0 --&gt; f15
+  f0 --&gt; f16
+  f1 --&gt; f2
+  f2 --&gt; f3
+  f2 --&gt; f7
+  f3 --&gt; f4
+  f3 --&gt; f6
+  f4 --&gt; f5
+  f7 --&gt; f8
+  f7 --&gt; f9
+  f9 --&gt; f10
+  f11 --&gt; f12
+  f11 --&gt; f13
+  f16 --&gt; f14
+  f16 --&gt; f17
+  f16 --&gt; f18
+  f16 --&gt; f19
+  f16 --&gt; f20
+  f21 --&gt; f22
+  classDef io fill:#e9edf2,stroke:#5b6b7d,color:#1b1f24
+  classDef hub fill:#ebe5fb,stroke:#6d4bc4,color:#1b1f24
+  classDef own fill:#dff3e8,stroke:#1f8a5b,color:#1b1f24
+  classDef remote fill:#fdeedc,stroke:#c26a12,color:#1b1f24
+  classDef fusion fill:#fde5ea,stroke:#b83250,color:#1b1f24
+  classDef map fill:#e4f0fd,stroke:#2a6fb8,color:#1b1f24
+  classDef you fill:#ffffff,stroke:#1b1f24,color:#1b1f24</pre></div></div><details><summary>The 24 functions of this chart</summary><table>
+<thead>
+<tr>
+<th>Function</th>
+<th>What it does</th>
+<th>Result in the example</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../tuahub/hub.py#L149"><code>Hub._by_arrival</code></a></td>
+<td>Only a stamp, or motion of a remote sender: asks <code>RemoteClock</code> and, if there is one, the <code>NetworkPath</code>.</td>
+<td>car 12: offset -53.4 ± 39.3 ms, by arrival</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/remote_clock.py#L80"><code>RemoteClock.push_remote</code></a></td>
+<td>Adds a message in the order of receipt.</td>
+<td>fastest message: stamp - arrival -20.6 ms</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/arrival_monitor.py#L132"><code>ArrivalMonitor.push</code></a></td>
+<td>Adds a message and returns the verdicts that are final.</td>
+<td>1 report, best stamp - arrival -20.5 ms</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/arrival_monitor.py#L170"><code>ArrivalMonitor._weigh</code></a></td>
+<td>Probability of every change for the open messages.</td>
+<td>open change: 0%</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/arrival_monitor.py#L155"><code>ArrivalMonitor._is_clock</code></a></td>
+<td>For every size of a change: probability that it is the clock and not the network.</td>
+<td>a fall is the clock: 25%</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/arrival_monitor.py#L128"><code>ArrivalMonitor._slow</code></a></td>
+<td>How far the last messages stay behind the fastest one.</td>
+<td>99 ms</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/arrival_monitor.py#L59"><code>_posterior</code></a></td>
+<td>Weighs every pair "first message affected, size of the change".</td>
+<td>something changed: 0%</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/arrival_monitor.py#L175"><code>ArrivalMonitor._release</code></a></td>
+<td>Final verdict on the oldest open message.</td>
+<td>steps none</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/arrival_monitor.py#L150"><code>ArrivalMonitor._settle</code></a></td>
+<td>Adds a finished message to what is "usual".</td>
+<td>80 delays known</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/arrival_monitor.py#L161"><code>ArrivalMonitor._fit</code></a></td>
+<td>Learns the usual distribution of <code>d</code>.</td>
+<td>spread 17 ms learned</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/arrival_monitor.py#L42"><code>_density</code></a></td>
+<td>Usual distribution of <code>d</code>: past values, a long tail for late messages, almost nothing for early ones.</td>
+<td>table with 2000 steps of 2 ms</td>
+</tr>
+<tr>
+<td><a href="../tuahub/hub.py#L271"><code>Hub._observe_path</code></a></td>
+<td>Tells the network path about this message.</td>
+<td>3 senders on this network</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/network_path.py#L24"><code>NetworkPath.__init__</code></a></td>
+<td>Sets how often clocks step and networks slow down, and how many senders are asked.</td>
+<td>new network path</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/network_path.py#L31"><code>NetworkPath.observe</code></a></td>
+<td>Adds a message of any sender.</td>
+<td>124 ms slower than its fastest</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/remote_clock.py#L97"><code>RemoteClock.fallen</code></a></td>
+<td>Seconds by which the last messages are slower than usual.</td>
+<td>98 ms slower than usual</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/network_path.py#L39"><code>NetworkPath.clock_step_probability</code></a></td>
+<td>Probability that the clock of one sender went back.</td>
+<td>it was the clock: 77%</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/remote_clock.py#L101"><code>RemoteClock.now</code></a></td>
+<td>Offset and errors for the newest message.</td>
+<td>offset -53.4 ms ± 39.3 ms (right 31%, ahead 9%, back 60%)</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/remote_clock.py#L13"><code>_log_normal</code></a></td>
+<td>Log density of a normal distribution.</td>
+<td>1.92</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/remote_clock.py#L114"><code>RemoteClock.now.seen</code></a></td>
+<td>Does an explanation agree with the motion?</td>
+<td>no motion to compare</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/remote_clock.py#L119"><code>RemoteClock.now.joined</code></a></td>
+<td>Joins an explanation with the motion estimate.</td>
+<td>+29.4 ms ± 20.0 ms</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/remote_clock.py#L17"><code>causal_offset</code></a></td>
+<td>Corrects an offset so that the message was captured before it arrived. The cheapest protection against stamps from the future.</td>
+<td>-53.4 ms ± 39.3 ms, bound -144.9 ms</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/remote_clock.py#L62"><code>RemoteClock.__init__</code></a></td>
+<td>Takes the smallest delay as (mean, std) and, if there is one, a motion model. An error in the smallest delay goes straight into the offset.</td>
+<td>new RemoteClock</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/arrival_monitor.py#L84"><code>ArrivalMonitor.__init__</code></a></td>
+<td>Sets the length of the memory and how often clocks step and networks slow down.</td>
+<td>new ArrivalMonitor</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/network_path.py#L64"><code>NetworkPath.forget</code></a></td>
+<td>Removes a sender.</td>
+<td>sender removed</td>
+</tr>
+</tbody>
+</table></details><h3 id="chart-12-a-sender-that-also-reports-its-speed">Chart 12. A sender that also reports its speed</h3>
+<p>The own radar measures the speed of the truck, and the truck reports its speed itself. Both curves have the same shape, shifted by the clock error. <code>RemoteClock</code> weighs this motion estimate against the arrival times. The clock is +150 ms, the answer is +154 ± 6 ms.</p><div class="chart"><button type="button">Fit to page</button><div class="view" tabindex="0"><pre class="mermaid">%%{init: {&quot;flowchart&quot;: {&quot;nodeSpacing&quot;: 16, &quot;rankSpacing&quot;: 44, &quot;padding&quot;: 8, &quot;wrappingWidth&quot;: 400}, &quot;themeVariables&quot;: {&quot;fontSize&quot;: &quot;14px&quot;}}}%%
+flowchart LR
+  f0[&quot;&lt;b&gt;Hub._by_arrival()&lt;/b&gt;&lt;br/&gt;truck 5: offset +154.4 ± 5.3 ms,&lt;br/&gt;by arrival&quot;]:::hub
+  f1[&quot;&lt;b&gt;RemoteClock.push_remote()&lt;/b&gt;&lt;br/&gt;fastest message: stamp - arrival&lt;br/&gt;+99.5 ms&quot;]:::remote
+  f2[&quot;&lt;b&gt;AlignmentTracker.push_remote()&lt;/b&gt;&lt;br/&gt;new estimates: 1, waiting for a&lt;br/&gt;report: 6&quot;]:::own
+  f3[&quot;&lt;b&gt;ArrivalMonitor.push()&lt;/b&gt;&lt;br/&gt;1 report, best stamp - arrival&lt;br/&gt;+99.5 ms&lt;br/&gt;&lt;i&gt;→ chart 11&lt;/i&gt;&quot;]:::remote
+  f4[&quot;&lt;b&gt;AlignmentTracker._correct()&lt;/b&gt;&lt;br/&gt;time 13.520 s, open steps 0,&lt;br/&gt;accepted +0.0 ms&quot;]:::own
+  f5[&quot;&lt;b&gt;OffsetFilter.push_remote()&lt;/b&gt;&lt;br/&gt;blocks waiting for the reference:&lt;br/&gt;0&lt;br/&gt;&lt;i&gt;→ chart 8&lt;/i&gt;&quot;]:::own
+  f6[&quot;&lt;b&gt;AlignmentTracker._pair()&lt;/b&gt;&lt;br/&gt;steady filter believed, log&lt;br/&gt;R = 4.4, offset +155.0 ms ± 5.5 ms&lt;br/&gt;&lt;i&gt;→ chart 8&lt;/i&gt;&quot;]:::own
+  f7[&quot;&lt;b&gt;Hub._observe_path()&lt;/b&gt;&lt;br/&gt;no common network&lt;br/&gt;&lt;i&gt;→ chart 11&lt;/i&gt;&quot;]:::hub
+  f8[&quot;&lt;b&gt;RemoteClock.now()&lt;/b&gt;&lt;br/&gt;offset +154.4 ms ± 5.3 ms (right&lt;br/&gt;0%, ahead 100%, unusual 0%)&quot;]:::remote
+  f9[&quot;&lt;b&gt;AlignmentTracker.now()&lt;/b&gt;&lt;br/&gt;offset +155.0 ms ± 5.5 ms, jitter&lt;br/&gt;2.0 ms&quot;]:::own
+  f10[&quot;&lt;b&gt;ArrivalMonitor.ready()&lt;/b&gt;&lt;br/&gt;True&quot;]:::remote
+  f11[&quot;&lt;b&gt;ArrivalMonitor.newest()&lt;/b&gt;&lt;br/&gt;14.120 s, doubt 0.2 ms&quot;]:::remote
+  f12[&quot;&lt;b&gt;ArrivalMonitor._is_clock()&lt;/b&gt;&lt;br/&gt;a fall is the clock: 25%&quot;]:::remote
+  f13[&quot;&lt;b&gt;ArrivalMonitor._slow()&lt;/b&gt;&lt;br/&gt;0 ms&quot;]:::remote
+  f14[&quot;&lt;b&gt;ArrivalMonitor.wander_std()&lt;/b&gt;&lt;br/&gt;0&quot;]:::remote
+  f15[&quot;&lt;b&gt;ArrivalMonitor.open_step_prob()&lt;/b&gt;&lt;br/&gt;0%&quot;]:::remote
+  f16[&quot;&lt;b&gt;AlignmentTracker._base()&lt;/b&gt;&lt;br/&gt;accepted steps +0.0 ms&quot;]:::own
+  f17[&quot;&lt;b&gt;RemoteClock.fallen()&lt;/b&gt;&lt;br/&gt;1 ms slower than usual&quot;]:::remote
+  f18[&quot;&lt;b&gt;_log_normal()&lt;/b&gt;&lt;br/&gt;-24.33&quot;]:::remote
+  f19[&quot;&lt;b&gt;RemoteClock.now.seen()&lt;/b&gt;&lt;br/&gt;motion agrees: -2.30&quot;]:::remote
+  f20[&quot;&lt;b&gt;RemoteClock.now.joined()&lt;/b&gt;&lt;br/&gt;+154.7 ms ± 5.3 ms&quot;]:::remote
+  f21[&quot;&lt;b&gt;causal_offset()&lt;/b&gt;&lt;br/&gt;+154.4 ms ± 5.3 ms, bound +65.9 ms&quot;]:::remote
+  f22[&quot;&lt;b&gt;RemoteClock.push_reference()&lt;/b&gt;&lt;br/&gt;handed to the motion filter&quot;]:::remote
+  f23[&quot;&lt;b&gt;AlignmentTracker.push_reference()&lt;/b&gt;&lt;br/&gt;new estimates: 0&lt;br/&gt;&lt;i&gt;→ chart 8&lt;/i&gt;&quot;]:::own
+  f0 --&gt; f1
+  f0 --&gt; f7
+  f0 --&gt; f8
+  f1 --&gt; f2
+  f2 --&gt; f3
+  f2 --&gt; f4
+  f2 --&gt; f5
+  f2 --&gt; f6
+  f8 --&gt; f9
+  f8 --&gt; f17
+  f8 --&gt; f18
+  f8 --&gt; f19
+  f8 --&gt; f20
+  f8 --&gt; f21
+  f9 --&gt; f10
+  f9 --&gt; f11
+  f9 --&gt; f14
+  f9 --&gt; f15
+  f9 --&gt; f16
+  f11 --&gt; f12
+  f12 --&gt; f13
+  f15 --&gt; f12
+  f19 --&gt; f18
+  f22 --&gt; f23
+  classDef io fill:#e9edf2,stroke:#5b6b7d,color:#1b1f24
+  classDef hub fill:#ebe5fb,stroke:#6d4bc4,color:#1b1f24
+  classDef own fill:#dff3e8,stroke:#1f8a5b,color:#1b1f24
+  classDef remote fill:#fdeedc,stroke:#c26a12,color:#1b1f24
+  classDef fusion fill:#fde5ea,stroke:#b83250,color:#1b1f24
+  classDef map fill:#e4f0fd,stroke:#2a6fb8,color:#1b1f24
+  classDef you fill:#ffffff,stroke:#1b1f24,color:#1b1f24</pre></div></div><details><summary>The 18 functions of this chart</summary><table>
+<thead>
+<tr>
+<th>Function</th>
+<th>What it does</th>
+<th>Result in the example</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../tuahub/hub.py#L149"><code>Hub._by_arrival</code></a></td>
+<td>Only a stamp, or motion of a remote sender: asks <code>RemoteClock</code> and, if there is one, the <code>NetworkPath</code>.</td>
+<td>truck 5: offset +154.4 ± 5.3 ms, by arrival</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/remote_clock.py#L80"><code>RemoteClock.push_remote</code></a></td>
+<td>Adds a message in the order of receipt.</td>
+<td>fastest message: stamp - arrival +99.5 ms</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/alignment_tracker.py#L90"><code>AlignmentTracker.push_remote</code></a></td>
+<td>Adds a message: stamp and value, and if known the arrival time and a trigger counter.</td>
+<td>new estimates: 1, waiting for a report: 6</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/alignment_tracker.py#L153"><code>AlignmentTracker._correct</code></a></td>
+<td>Takes off the clock steps believed so far and lists the open alternatives.</td>
+<td>time 13.520 s, open steps 0, accepted +0.0 ms</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/remote_clock.py#L101"><code>RemoteClock.now</code></a></td>
+<td>Offset and errors for the newest message.</td>
+<td>offset +154.4 ms ± 5.3 ms (right 0%, ahead 100%, unusual 0%)</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/alignment_tracker.py#L115"><code>AlignmentTracker.now</code></a></td>
+<td>What is known about the newest message right now: offset, shared error, own error. Call it just before fusing.</td>
+<td>offset +155.0 ms ± 5.5 ms, jitter 2.0 ms</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/arrival_monitor.py#L98"><code>ArrivalMonitor.ready</code></a></td>
+<td>True once enough messages were seen.</td>
+<td>True</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/arrival_monitor.py#L109"><code>ArrivalMonitor.newest</code></a></td>
+<td>Time of the newest message on the clock before the open steps, the doubt about it, its jitter.</td>
+<td>14.120 s, doubt 0.2 ms</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/arrival_monitor.py#L155"><code>ArrivalMonitor._is_clock</code></a></td>
+<td>For every size of a change: probability that it is the clock and not the network.</td>
+<td>a fall is the clock: 25%</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/arrival_monitor.py#L128"><code>ArrivalMonitor._slow</code></a></td>
+<td>How far the last messages stay behind the fastest one.</td>
+<td>0 ms</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/arrival_monitor.py#L102"><code>ArrivalMonitor.wander_std</code></a></td>
+<td>Always 0. It is there to match <code>StampMonitor</code>.</td>
+<td>0</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/arrival_monitor.py#L106"><code>ArrivalMonitor.open_step_prob</code></a></td>
+<td>Probability of a clock step among the messages not reported yet.</td>
+<td>0%</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/alignment_tracker.py#L166"><code>AlignmentTracker._base</code></a></td>
+<td>Sum of the accepted steps at a given time.</td>
+<td>accepted steps +0.0 ms</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/remote_clock.py#L97"><code>RemoteClock.fallen</code></a></td>
+<td>Seconds by which the last messages are slower than usual.</td>
+<td>1 ms slower than usual</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/remote_clock.py#L13"><code>_log_normal</code></a></td>
+<td>Log density of a normal distribution.</td>
+<td>-24.33</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/remote_clock.py#L114"><code>RemoteClock.now.seen</code></a></td>
+<td>Does an explanation agree with the motion?</td>
+<td>motion agrees: -2.30</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/remote_clock.py#L119"><code>RemoteClock.now.joined</code></a></td>
+<td>Joins an explanation with the motion estimate.</td>
+<td>+154.7 ms ± 5.3 ms</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/remote_clock.py#L75"><code>RemoteClock.push_reference</code></a></td>
+<td>Adds the shared motion as the own car sees it, for example the radar speed of the sender.</td>
+<td>handed to the motion filter</td>
+</tr>
+</tbody>
+</table></details><h3 id="chart-13-messages-that-are-seconds-late">Chart 13. Messages that are seconds late</h3>
+<p>The stamp of the bus is 2.5 s old. Either the message was slow, or the clock is behind. <code>StampInterpretation</code> looks where the moving objects were at both times. They fit the older time, so the message was slow and the clock is right. The answer is −1 ± 6 ms, the truth is 0 ms. This option (<code>late</code>) is off unless you set it.</p><div class="chart"><button type="button">Fit to page</button><div class="view" tabindex="0"><pre class="mermaid">%%{init: {&quot;flowchart&quot;: {&quot;nodeSpacing&quot;: 16, &quot;rankSpacing&quot;: 44, &quot;padding&quot;: 8, &quot;wrappingWidth&quot;: 400}, &quot;themeVariables&quot;: {&quot;fontSize&quot;: &quot;14px&quot;}}}%%
+flowchart LR
+  f0[&quot;&lt;b&gt;Hub._to_time_scale()&lt;/b&gt;&lt;br/&gt;11.550 s, time scale shift 0 s&quot;]:::hub
+  f1[&quot;&lt;b&gt;Hub._interpret_stamp()&lt;/b&gt;&lt;br/&gt;clock is behind: 0.0%&quot;]:::hub
+  f2[&quot;&lt;b&gt;StampInterpretation.update()&lt;/b&gt;&lt;br/&gt;stamp 2.52 s old, clock behind:&lt;br/&gt;evidence -12.0&quot;]:::remote
+  f3[&quot;&lt;b&gt;Hub._to_world()&lt;/b&gt;&lt;br/&gt;4 objects, first at (133.13,&lt;br/&gt;7.81) m&lt;br/&gt;&lt;i&gt;→ chart 6&lt;/i&gt;&quot;]:::hub
+  f4[&quot;&lt;b&gt;StampInterpretation._fit()&lt;/b&gt;&lt;br/&gt;log likelihood -6.7&quot;]:::remote
+  f5[&quot;&lt;b&gt;EgoObjectTracks.at()&lt;/b&gt;&lt;br/&gt;8 own objects at 11.550 s&quot;]:::remote
+  f6[&quot;&lt;b&gt;Hub._by_objects()&lt;/b&gt;&lt;br/&gt;bus 3: offset -0.3 ± 4.6 ms, by&lt;br/&gt;objects&quot;]:::hub
+  f7[&quot;&lt;b&gt;LateMessageClock.push()&lt;/b&gt;&lt;br/&gt;offset -0.3 ms ± 4.2 ms, smallest&lt;br/&gt;delay 2.49 s&quot;]:::remote
+  f8[&quot;&lt;b&gt;LateMessageClock._new_delay()&lt;/b&gt;&lt;br/&gt;after a change: 2.49 ± 0.20 s&quot;]:::remote
+  f9[&quot;&lt;b&gt;SharedObjectClock.push()&lt;/b&gt;&lt;br/&gt;offset -0.3 ms ± 4.2 ms, position&lt;br/&gt;error (0.07, 0.05) m&quot;]:::remote
+  f10[&quot;&lt;b&gt;SharedObjectClock._branch()&lt;/b&gt;&lt;br/&gt;23 explanations&lt;br/&gt;&lt;i&gt;→ chart 10&lt;/i&gt;&quot;]:::remote
+  f11[&quot;&lt;b&gt;LateMessageClock._update_from_arrival()&lt;/b&gt;&lt;br/&gt;arrival time counts&quot;]:::remote
+  f12[&quot;&lt;b&gt;SharedObjectClock._update_from_arrival()&lt;/b&gt;&lt;br/&gt;23 explanations weighed with the&lt;br/&gt;arrival time&quot;]:::remote
+  f13[&quot;&lt;b&gt;update_from_arrival()&lt;/b&gt;&lt;br/&gt;stamp - arrival -2522.8 ms weighed&quot;]:::remote
+  f14[&quot;&lt;b&gt;_log_cdf()&lt;/b&gt;&lt;br/&gt;-0.000&quot;]:::remote
+  f15[&quot;&lt;b&gt;SharedObjectClock._known()&lt;/b&gt;&lt;br/&gt;23 explanations, delay &amp;gt;= 0&lt;br/&gt;&lt;i&gt;→ chart 10&lt;/i&gt;&quot;]:::remote
+  f16[&quot;&lt;b&gt;SharedObjectClock._update_from_objects()&lt;/b&gt;&lt;br/&gt;4 shared objects found&lt;br/&gt;&lt;i&gt;→ chart 10&lt;/i&gt;&quot;]:::remote
+  f17[&quot;&lt;b&gt;SharedObjectClock._prune()&lt;/b&gt;&lt;br/&gt;11 explanations kept&lt;br/&gt;&lt;i&gt;→ chart 10&lt;/i&gt;&quot;]:::remote
+  f18[&quot;&lt;b&gt;SharedObjectClock.now()&lt;/b&gt;&lt;br/&gt;offset -0.3 ms ± 4.2 ms, position&lt;br/&gt;error (0.07, 0.05) m, 4 shared&lt;br/&gt;objects&lt;br/&gt;&lt;i&gt;→ chart 10&lt;/i&gt;&quot;]:::remote
+  f19[&quot;&lt;b&gt;Hub._observe_path()&lt;/b&gt;&lt;br/&gt;no common network&quot;]:::hub
+  f20[&quot;&lt;b&gt;StampInterpretation.extra_variance()&lt;/b&gt;&lt;br/&gt;adds 1.9 ms&quot;]:::remote
+  f21[&quot;&lt;b&gt;StampInterpretation.behind()&lt;/b&gt;&lt;br/&gt;0.00%&quot;]:::remote
+  f22[&quot;&lt;b&gt;SharedObjectClock.correct_positions()&lt;/b&gt;&lt;br/&gt;4 objects moved, first to (133.05,&lt;br/&gt;7.93) m&lt;br/&gt;&lt;i&gt;→ chart 10&lt;/i&gt;&quot;]:::remote
+  f23[&quot;&lt;b&gt;LateMessageClock.__init__()&lt;/b&gt;&lt;br/&gt;new LateMessageClock&quot;]:::remote
+  f24[&quot;&lt;b&gt;StampInterpretation.__init__()&lt;/b&gt;&lt;br/&gt;new StampInterpretation&quot;]:::remote
+  f0 --&gt; f1
+  f1 --&gt; f2
+  f2 --&gt; f3
+  f2 --&gt; f4
+  f4 --&gt; f5
+  f6 --&gt; f3
+  f6 --&gt; f7
+  f6 --&gt; f19
+  f6 --&gt; f20
+  f6 --&gt; f22
+  f6 --&gt; f23
+  f7 --&gt; f8
+  f7 --&gt; f9
+  f9 --&gt; f10
+  f9 --&gt; f11
+  f9 --&gt; f16
+  f9 --&gt; f17
+  f9 --&gt; f18
+  f11 --&gt; f12
+  f12 --&gt; f13
+  f12 --&gt; f15
+  f13 --&gt; f14
+  f20 --&gt; f21
+  f23 --&gt; f8
+  classDef io fill:#e9edf2,stroke:#5b6b7d,color:#1b1f24
+  classDef hub fill:#ebe5fb,stroke:#6d4bc4,color:#1b1f24
+  classDef own fill:#dff3e8,stroke:#1f8a5b,color:#1b1f24
+  classDef remote fill:#fdeedc,stroke:#c26a12,color:#1b1f24
+  classDef fusion fill:#fde5ea,stroke:#b83250,color:#1b1f24
+  classDef map fill:#e4f0fd,stroke:#2a6fb8,color:#1b1f24
+  classDef you fill:#ffffff,stroke:#1b1f24,color:#1b1f24</pre></div></div><details><summary>The 17 functions of this chart</summary><table>
+<thead>
+<tr>
+<th>Function</th>
+<th>What it does</th>
+<th>Result in the example</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../tuahub/hub.py#L213"><code>Hub._to_time_scale</code></a></td>
+<td>Finds out if a device counts on another time scale, for example from its start.</td>
+<td>11.550 s, time scale shift 0 s</td>
+</tr>
+<tr>
+<td><a href="../tuahub/hub.py#L241"><code>Hub._interpret_stamp</code></a></td>
+<td>For <code>late</code> senders: slow message, or clock behind?</td>
+<td>clock is behind: 0.0%</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/late_messages.py#L35"><code>StampInterpretation.update</code></a></td>
+<td>Adds a message and returns how far the clock is off by the present reading.</td>
+<td>stamp 2.52 s old, clock behind: evidence -12.0</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/late_messages.py#L68"><code>StampInterpretation._fit</code></a></td>
+<td>How well do the reported moving objects fit the own ones at a given time?</td>
+<td>log likelihood -6.7</td>
+</tr>
+<tr>
+<td><a href="../tuahub/hub.py#L121"><code>Hub._by_objects</code></a></td>
+<td>Message with objects: asks <code>SharedObjectClock</code> or <code>LateMessageClock</code> and corrects the objects.</td>
+<td>bus 3: offset -0.3 ± 4.6 ms, by objects</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/late_messages.py#L95"><code>LateMessageClock.push</code></a></td>
+<td>Adds a message. Decides if the delay changed a little or by seconds.</td>
+<td>offset -0.3 ms ± 4.2 ms, smallest delay 2.49 s</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/late_messages.py#L104"><code>LateMessageClock._new_delay</code></a></td>
+<td>Sets what the smallest delay may be after a change.</td>
+<td>after a change: 2.49 ± 0.20 s</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/shared_objects.py#L117"><code>SharedObjectClock.push</code></a></td>
+<td>Adds a message with its objects and returns the answer.</td>
+<td>offset -0.3 ms ± 4.2 ms, position error (0.07, 0.05) m</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/late_messages.py#L109"><code>LateMessageClock._update_from_arrival</code></a></td>
+<td>Uses the arrival time only once the clock is known.</td>
+<td>arrival time counts</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/shared_objects.py#L157"><code>SharedObjectClock._update_from_arrival</code></a></td>
+<td>Uses the arrival time.</td>
+<td>23 explanations weighed with the arrival time</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/_kernels.py#L101"><code>update_from_arrival</code></a></td>
+<td>How well does each explanation fit the arrival time?</td>
+<td>stamp - arrival -2522.8 ms weighed</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/_kernels.py#L93"><code>_log_cdf</code></a></td>
+<td>Logarithm of the normal distribution function, also far out.</td>
+<td>-0.000</td>
+</tr>
+<tr>
+<td><a href="../tuahub/hub.py#L271"><code>Hub._observe_path</code></a></td>
+<td>Tells the network path about this message.</td>
+<td>no common network</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/late_messages.py#L64"><code>StampInterpretation.extra_variance</code></a></td>
+<td>How much the other reading adds to the uncertainty.</td>
+<td>adds 1.9 ms</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/late_messages.py#L60"><code>StampInterpretation.behind</code></a></td>
+<td>Probability that the clock is behind.</td>
+<td>0.00%</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/late_messages.py#L90"><code>LateMessageClock.__init__</code></a></td>
+<td>Starts with a very vague belief about the delay.</td>
+<td>new LateMessageClock</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/late_messages.py#L30"><code>StampInterpretation.__init__</code></a></td>
+<td>Takes the own tracks and the longest delay that is possible.</td>
+<td>new StampInterpretation</td>
+</tr>
+</tbody>
+</table></details><h3 id="chart-14-fusing-one-object-late-messages-included">Chart 14. Fusing one object, late messages included</h3>
+<p>The hub does not fuse. Your program hands its answers to <code>ObjectFuser</code>, which puts each measurement in at its corrected capture time and calculates everything after it again. The clock error counts as <strong>one common error per sender</strong>, not as fresh noise in every message. The object in this example is seen only by the station: 0.49 m wrong as sent, 0.23 m after correction and fusion.</p><div class="chart"><button type="button">Fit to page</button><div class="view" tabindex="0"><pre class="mermaid">%%{init: {&quot;flowchart&quot;: {&quot;nodeSpacing&quot;: 16, &quot;rankSpacing&quot;: 44, &quot;padding&quot;: 8, &quot;wrappingWidth&quot;: 400}, &quot;themeVariables&quot;: {&quot;fontSize&quot;: &quot;14px&quot;}}}%%
+flowchart LR
+  you([&quot;your program&quot;]):::you
+  f0[&quot;&lt;b&gt;ObjectFuser.add()&lt;/b&gt;&lt;br/&gt;used: True&quot;]:::fusion
+  f1[&quot;&lt;b&gt;ObjectFuser._slot_for()&lt;/b&gt;&lt;br/&gt;slot 5&quot;]:::fusion
+  f2[&quot;&lt;b&gt;Aligned.time()&lt;/b&gt;&lt;br/&gt;14.036 s&quot;]:::map
+  f3[&quot;&lt;b&gt;DelayedFuser.add()&lt;/b&gt;&lt;br/&gt;inserted at 14.036 s&quot;]:::fusion
+  f4[&quot;&lt;b&gt;DelayedFuser._replay()&lt;/b&gt;&lt;br/&gt;1 events replayed&quot;]:::fusion
+  f5[&quot;&lt;b&gt;DelayedFuser._apply()&lt;/b&gt;&lt;br/&gt;object at (165.89, 11.52) m&quot;]:::fusion
+  f6[&quot;&lt;b&gt;DelayedFuser._propagate()&lt;/b&gt;&lt;br/&gt;moved to 14.036 s&quot;]:::fusion
+  f7[&quot;&lt;b&gt;cv_predict()&lt;/b&gt;&lt;br/&gt;moved by 0.200 s to (165.67,&lt;br/&gt;11.58) m&quot;]:::own
+  f8[&quot;&lt;b&gt;cv_update()&lt;/b&gt;&lt;br/&gt;object at (165.89, 11.52) m&quot;]:::own
+  f9[&quot;&lt;b&gt;DelayedFuser._trim()&lt;/b&gt;&lt;br/&gt;15 events kept&quot;]:::fusion
+  f10[&quot;&lt;b&gt;ObjectFuser.predict()&lt;/b&gt;&lt;br/&gt;(array[4] [166.2, 11.44, 6.51,&lt;br/&gt;-1.798], array[4, 4] [0.08492,&lt;br/&gt;0.0005374, 0.2162, 0.004838, ...])&quot;]:::fusion
+  f11[&quot;&lt;b&gt;DelayedFuser.predict()&lt;/b&gt;&lt;br/&gt;(array[4] [166.2, 11.44, 6.51,&lt;br/&gt;-1.798], array[4, 4] [0.08492,&lt;br/&gt;0.0005374, 0.2162, 0.004838, ...])&quot;]:::fusion
+  f12[&quot;&lt;b&gt;ObjectFuser.ready()&lt;/b&gt;&lt;br/&gt;True&quot;]:::fusion
+  f13[&quot;&lt;b&gt;DelayedFuser.ready()&lt;/b&gt;&lt;br/&gt;True&quot;]:::fusion
+  f14[&quot;&lt;b&gt;ObjectFuser.__init__()&lt;/b&gt;&lt;br/&gt;new ObjectFuser&quot;]:::fusion
+  f15[&quot;&lt;b&gt;DelayedFuser.__init__()&lt;/b&gt;&lt;br/&gt;new DelayedFuser&quot;]:::fusion
+  you --&gt; f14
+  f0 --&gt; f1
+  f0 --&gt; f2
+  f0 --&gt; f3
+  f3 --&gt; f4
+  f3 --&gt; f9
+  f4 --&gt; f5
+  f5 --&gt; f6
+  f5 --&gt; f8
+  f6 --&gt; f7
+  f10 --&gt; f11
+  f11 --&gt; f6
+  f12 --&gt; f13
+  f14 --&gt; f15
+  classDef io fill:#e9edf2,stroke:#5b6b7d,color:#1b1f24
+  classDef hub fill:#ebe5fb,stroke:#6d4bc4,color:#1b1f24
+  classDef own fill:#dff3e8,stroke:#1f8a5b,color:#1b1f24
+  classDef remote fill:#fdeedc,stroke:#c26a12,color:#1b1f24
+  classDef fusion fill:#fde5ea,stroke:#b83250,color:#1b1f24
+  classDef map fill:#e4f0fd,stroke:#2a6fb8,color:#1b1f24
+  classDef you fill:#ffffff,stroke:#1b1f24,color:#1b1f24</pre></div></div><details><summary>The 16 functions of this chart</summary><table>
+<thead>
+<tr>
+<th>Function</th>
+<th>What it does</th>
+<th>Result in the example</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../tuahub/object_fusion.py#L146"><code>ObjectFuser.add</code></a></td>
+<td>Adds object number <code>i</code> of a corrected message.</td>
+<td>used: True</td>
+</tr>
+<tr>
+<td><a href="../tuahub/object_fusion.py#L172"><code>ObjectFuser._slot_for</code></a></td>
+<td>Gives a new sender a slot. If all are taken, the sender that has been silent longest has to go.</td>
+<td>slot 5</td>
+</tr>
+<tr>
+<td><a href="../tuahub/messages.py#L86"><code>Aligned.time</code></a></td>
+<td>Best estimate of the capture time: stamp minus offset.</td>
+<td>14.036 s</td>
+</tr>
+<tr>
+<td><a href="../tuahub/object_fusion.py#L60"><code>DelayedFuser.add</code></a></td>
+<td>Adds a position with its offset, shared error and own error. False if it is too old.</td>
+<td>inserted at 14.036 s</td>
+</tr>
+<tr>
+<td><a href="../tuahub/object_fusion.py#L115"><code>DelayedFuser._replay</code></a></td>
+<td>Computes everything again from a given event on.</td>
+<td>1 events replayed</td>
+</tr>
+<tr>
+<td><a href="../tuahub/object_fusion.py#L100"><code>DelayedFuser._apply</code></a></td>
+<td>Adds one measurement to a state, or starts a track with it.</td>
+<td>object at (165.89, 11.52) m</td>
+</tr>
+<tr>
+<td><a href="../tuahub/object_fusion.py#L96"><code>DelayedFuser._propagate</code></a></td>
+<td>Moves the state to another time.</td>
+<td>moved to 14.036 s</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/_kernels.py#L332"><code>cv_predict</code></a></td>
+<td>Moves an object in time at constant speed.</td>
+<td>moved by 0.200 s to (165.67, 11.58) m</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/_kernels.py#L353"><code>cv_update</code></a></td>
+<td>Adds one position whose capture time is uncertain.</td>
+<td>object at (165.89, 11.52) m</td>
+</tr>
+<tr>
+<td><a href="../tuahub/object_fusion.py#L120"><code>DelayedFuser._trim</code></a></td>
+<td>Forgets events that are too old.</td>
+<td>15 events kept</td>
+</tr>
+<tr>
+<td><a href="../tuahub/object_fusion.py#L164"><code>ObjectFuser.predict</code></a></td>
+<td>Position, speed and covariance at any time.</td>
+<td>(array[4] [166.2, 11.44, 6.51, -1.798], array[4, 4] [0.08492, 0.0005374, 0.2162, 0.004838, ...])</td>
+</tr>
+<tr>
+<td><a href="../tuahub/object_fusion.py#L86"><code>DelayedFuser.predict</code></a></td>
+<td>Position, speed and covariance of the object at any time.</td>
+<td>(array[4] [166.2, 11.44, 6.51, -1.798], array[4, 4] [0.08492, 0.0005374, 0.2162, 0.004838, ...])</td>
+</tr>
+<tr>
+<td><a href="../tuahub/object_fusion.py#L169"><code>ObjectFuser.ready</code></a></td>
+<td>True after the first measurement.</td>
+<td>True</td>
+</tr>
+<tr>
+<td><a href="../tuahub/object_fusion.py#L92"><code>DelayedFuser.ready</code></a></td>
+<td>True after the first measurement.</td>
+<td>True</td>
+</tr>
+<tr>
+<td><a href="../tuahub/object_fusion.py#L138"><code>ObjectFuser.__init__</code></a></td>
+<td>Sets the number of slots for senders, at most 7.</td>
+<td>new ObjectFuser</td>
+</tr>
+<tr>
+<td><a href="../tuahub/object_fusion.py#L50"><code>DelayedFuser.__init__</code></a></td>
+<td>Sets the number of sources, how hard objects accelerate, and how long the past is kept.</td>
+<td>new DelayedFuser</td>
+</tr>
+</tbody>
+</table></details><h3 id="chart-15-real-sockets-mqtt-websocket-and-kafka">Chart 15. Real sockets: MQTT, WebSocket and Kafka</h3>
+<p>The same hub behind real connections on one computer, with small test servers. One message each: station 21: offset +66.7 ± 64.9 ms, by arrival; cloud 8: offset +22.7 ± 20.7 ms, by arrival. Kafka: wheel 2: offset -2.2 ± 20.6 ms, by arrival. With one message, only its time of receipt is known, so the uncertainty is large. These numbers change a little from run to run.</p><div class="chart"><button type="button">Fit to page</button><div class="view" tabindex="0"><pre class="mermaid">%%{init: {&quot;flowchart&quot;: {&quot;nodeSpacing&quot;: 16, &quot;rankSpacing&quot;: 44, &quot;padding&quot;: 8, &quot;wrappingWidth&quot;: 400}, &quot;themeVariables&quot;: {&quot;fontSize&quot;: &quot;14px&quot;}}}%%
+flowchart LR
+  you([&quot;your program&quot;]):::you
+  f0[&quot;&lt;b&gt;Kafka.__init__()&lt;/b&gt;&lt;br/&gt;new Kafka&quot;]:::io
+  f1[&quot;&lt;b&gt;Kafka._run()&lt;/b&gt;&lt;br/&gt;every message handed on&quot;]:::io
+  f2[&quot;&lt;b&gt;Mqtt.__init__()&lt;/b&gt;&lt;br/&gt;new Mqtt&quot;]:::io
+  f3[&quot;&lt;b&gt;Mqtt._connected()&lt;/b&gt;&lt;br/&gt;streams ordered from the broker&quot;]:::io
+  f4[&quot;&lt;b&gt;Mqtt._disconnected()&lt;/b&gt;&lt;br/&gt;end of the connection noticed&quot;]:::io
+  f5[&quot;&lt;b&gt;Mqtt._got()&lt;/b&gt;&lt;br/&gt;message handed on with its time of&lt;br/&gt;receipt&quot;]:::io
+  f6[&quot;&lt;b&gt;Mqtt.start()&lt;/b&gt;&lt;br/&gt;client started&quot;]:::io
+  f7[&quot;&lt;b&gt;Mqtt.stop()&lt;/b&gt;&lt;br/&gt;client stopped&quot;]:::io
+  f8[&quot;&lt;b&gt;SteadyClock.__call__()&lt;/b&gt;&lt;br/&gt;time of receipt, unix s&quot;]:::io
+  f9[&quot;&lt;b&gt;SteadyClock.of()&lt;/b&gt;&lt;br/&gt;the socket&#x27;s own time, as unix s&quot;]:::io
+  f10[&quot;&lt;b&gt;WebSocket.__init__()&lt;/b&gt;&lt;br/&gt;new WebSocket&quot;]:::io
+  f11[&quot;&lt;b&gt;WebSocket._all()&lt;/b&gt;&lt;br/&gt;one task per address, all ended&quot;]:::io
+  f12[&quot;&lt;b&gt;WebSocket._one()&lt;/b&gt;&lt;br/&gt;messages handed on with their time&lt;br/&gt;of receipt&quot;]:::io
+  f13[&quot;&lt;b&gt;WebSocket._run()&lt;/b&gt;&lt;br/&gt;all addresses served&quot;]:::io
+  f14[&quot;&lt;b&gt;WebSocket.name()&lt;/b&gt;&lt;br/&gt;address without login and token&quot;]:::io
+  f15[&quot;&lt;b&gt;WebSocket.stop()&lt;/b&gt;&lt;br/&gt;tasks cancelled&quot;]:::io
+  f16[&quot;&lt;b&gt;Service.__enter__()&lt;/b&gt;&lt;br/&gt;service started&quot;]:::io
+  f17[&quot;&lt;b&gt;Service.__exit__()&lt;/b&gt;&lt;br/&gt;service closed&quot;]:::io
+  f18[&quot;&lt;b&gt;Service.push()&lt;/b&gt;&lt;br/&gt;own message put into the queue&quot;]:::io
+  f19[&quot;&lt;b&gt;Collector._guard()&lt;/b&gt;&lt;br/&gt;thread has ended, no error&quot;]:::io
+  f20[&quot;&lt;b&gt;Collector.start()&lt;/b&gt;&lt;br/&gt;receiving thread started&quot;]:::io
+  f21[&quot;&lt;b&gt;Service._put()&lt;/b&gt;&lt;br/&gt;6138 waiting, 0 lost&quot;]:::io
+  f22[&quot;&lt;b&gt;Service._one()&lt;/b&gt;&lt;br/&gt;1 message, answered&quot;]:::io
+  f23[&quot;&lt;b&gt;Service.close()&lt;/b&gt;&lt;br/&gt;everything answered, threads ended&quot;]:::io
+  you --&gt; f0
+  you --&gt; f2
+  you --&gt; f8
+  you --&gt; f10
+  you --&gt; f16
+  you --&gt; f17
+  you --&gt; f18
+  f1 --&gt; f8
+  f1 --&gt; f21
+  f5 --&gt; f9
+  f5 --&gt; f21
+  f6 -. thread .-&gt; f3
+  f6 -. thread .-&gt; f4
+  f6 -. thread .-&gt; f5
+  f10 --&gt; f14
+  f12 --&gt; f8
+  f12 --&gt; f21
+  f13 --&gt; f11
+  f13 --&gt; f12
+  f17 --&gt; f23
+  f18 --&gt; f21
+  f19 --&gt; f1
+  f19 --&gt; f13
+  f20 -. thread .-&gt; f19
+  f23 --&gt; f7
+  f23 --&gt; f15
+  classDef io fill:#e9edf2,stroke:#5b6b7d,color:#1b1f24
+  classDef hub fill:#ebe5fb,stroke:#6d4bc4,color:#1b1f24
+  classDef own fill:#dff3e8,stroke:#1f8a5b,color:#1b1f24
+  classDef remote fill:#fdeedc,stroke:#c26a12,color:#1b1f24
+  classDef fusion fill:#fde5ea,stroke:#b83250,color:#1b1f24
+  classDef map fill:#e4f0fd,stroke:#2a6fb8,color:#1b1f24
+  classDef you fill:#ffffff,stroke:#1b1f24,color:#1b1f24</pre></div></div><details><summary>The 24 functions of this chart</summary><table>
+<thead>
+<tr>
+<th>Function</th>
+<th>What it does</th>
+<th>Result in the example</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../tuahub/collectors.py#L196"><code>Kafka.__init__</code></a></td>
+<td>Takes servers and topics.</td>
+<td>new Kafka</td>
+</tr>
+<tr>
+<td><a href="../tuahub/collectors.py#L200"><code>Kafka._run</code></a></td>
+<td>Fetches messages until it is stopped.</td>
+<td>every message handed on</td>
+</tr>
+<tr>
+<td><a href="../tuahub/collectors.py#L144"><code>Mqtt.__init__</code></a></td>
+<td>Takes host, topics and login.</td>
+<td>new Mqtt</td>
+</tr>
+<tr>
+<td><a href="../tuahub/collectors.py#L166"><code>Mqtt._connected</code></a></td>
+<td>Subscribes, also after a break.</td>
+<td>streams ordered from the broker</td>
+</tr>
+<tr>
+<td><a href="../tuahub/collectors.py#L172"><code>Mqtt._disconnected</code></a></td>
+<td>Writes a warning.</td>
+<td>end of the connection noticed</td>
+</tr>
+<tr>
+<td><a href="../tuahub/collectors.py#L176"><code>Mqtt._got</code></a></td>
+<td>Hands over a message with its time of receipt. Skips messages the broker had kept from before.</td>
+<td>message handed on with its time of receipt</td>
+</tr>
+<tr>
+<td><a href="../tuahub/collectors.py#L150"><code>Mqtt.start</code></a></td>
+<td>Connects and starts receiving.</td>
+<td>client started</td>
+</tr>
+<tr>
+<td><a href="../tuahub/collectors.py#L180"><code>Mqtt.stop</code></a></td>
+<td>Disconnects.</td>
+<td>client stopped</td>
+</tr>
+<tr>
+<td><a href="../tuahub/collectors.py#L42"><code>SteadyClock.__call__</code></a></td>
+<td>Time now.</td>
+<td>time of receipt, unix s</td>
+</tr>
+<tr>
+<td><a href="../tuahub/collectors.py#L45"><code>SteadyClock.of</code></a></td>
+<td>Turns a reading of the monotonic clock into this time.</td>
+<td>the socket's own time, as unix s</td>
+</tr>
+<tr>
+<td><a href="../tuahub/collectors.py#L94"><code>WebSocket.__init__</code></a></td>
+<td>Takes addresses, decoders and a first message to send.</td>
+<td>new WebSocket</td>
+</tr>
+<tr>
+<td><a href="../tuahub/collectors.py#L107"><code>WebSocket._all</code></a></td>
+<td>Keeps all connections open until it is stopped.</td>
+<td>one task per address, all ended</td>
+</tr>
+<tr>
+<td><a href="../tuahub/collectors.py#L117"><code>WebSocket._one</code></a></td>
+<td>One connection: receive, note the time, hand over.</td>
+<td>messages handed on with their time of receipt</td>
+</tr>
+<tr>
+<td><a href="../tuahub/collectors.py#L104"><code>WebSocket._run</code></a></td>
+<td>Starts all connections.</td>
+<td>all addresses served</td>
+</tr>
+<tr>
+<td><a href="../tuahub/collectors.py#L100"><code>WebSocket.name</code></a></td>
+<td>Address without user and query, because those may hold secrets.</td>
+<td>address without login and token</td>
+</tr>
+<tr>
+<td><a href="../tuahub/collectors.py#L131"><code>WebSocket.stop</code></a></td>
+<td>Ends all connections.</td>
+<td>tasks cancelled</td>
+</tr>
+<tr>
+<td><a href="../tuahub/service.py#L66"><code>Service.__enter__</code></a></td>
+<td>Start, for use with <code>with</code>.</td>
+<td>service started</td>
+</tr>
+<tr>
+<td><a href="../tuahub/service.py#L69"><code>Service.__exit__</code></a></td>
+<td>Close, for use with <code>with</code>.</td>
+<td>service closed</td>
+</tr>
+<tr>
+<td><a href="../tuahub/service.py#L78"><code>Service.push</code></a></td>
+<td>Adds a message of an own program.</td>
+<td>own message put into the queue</td>
+</tr>
+<tr>
+<td><a href="../tuahub/collectors.py#L76"><code>Collector._guard</code></a></td>
+<td>Notes an error, so that the service can report it.</td>
+<td>thread has ended, no error</td>
+</tr>
+<tr>
+<td><a href="../tuahub/collectors.py#L62"><code>Collector.start</code></a></td>
+<td>Starts the thread.</td>
+<td>receiving thread started</td>
+</tr>
+<tr>
+<td><a href="../tuahub/service.py#L82"><code>Service._put</code></a></td>
+<td>Puts a message in the queue. If it is full, the oldest is dropped and counted.</td>
+<td>6138 waiting, 0 lost</td>
+</tr>
+<tr>
+<td><a href="../tuahub/service.py#L109"><code>Service._one</code></a></td>
+<td>Decodes, checks, records and corrects one message.</td>
+<td>1 message, answered</td>
+</tr>
+<tr>
+<td><a href="../tuahub/service.py#L50"><code>Service.close</code></a></td>
+<td>Stops everything and reports the first error.</td>
+<td>everything answered, threads ended</td>
+</tr>
+</tbody>
+</table></details><h3 id="chart-16-what-you-call-yourself-tyre-slip-and-calibration">Chart 16. What you call yourself: tyre slip and calibration</h3>
+<p>The hub does not call these. <code>fit_slip</code> in <code>evaluation/calibration.py</code> learns one number per car, κ. <code>ReferenceSpeed</code> then makes a reference speed from the wheels and the accelerometer: the wheel speed is wrong by up to 0.16 m/s, the anchor by at most 0.001 m/s. <code>fit_pair</code> and <code>calibrate_std</code> in the same file set up a new pair of sensors from a recording.</p><div class="chart"><button type="button">Fit to page</button><div class="view" tabindex="0"><pre class="mermaid">%%{init: {&quot;flowchart&quot;: {&quot;nodeSpacing&quot;: 16, &quot;rankSpacing&quot;: 44, &quot;padding&quot;: 8, &quot;wrappingWidth&quot;: 400}, &quot;themeVariables&quot;: {&quot;fontSize&quot;: &quot;14px&quot;}}}%%
+flowchart LR
+  you([&quot;your program&quot;]):::you
+  f0[&quot;&lt;b&gt;run_filter()&lt;/b&gt;&lt;br/&gt;736 samples&quot;]:::own
+  f1[&quot;&lt;b&gt;run_filter_pair()&lt;/b&gt;&lt;br/&gt;736 samples&quot;]:::own
+  f2[&quot;&lt;b&gt;AlignmentTracker.run()&lt;/b&gt;&lt;br/&gt;736 answers, last&lt;br/&gt;+99.5 ms ± 1.7 ms&quot;]:::own
+  f3[&quot;&lt;b&gt;OffsetFilter.run()&lt;/b&gt;&lt;br/&gt;736 estimates, last +100.0 ms&quot;]:::own
+  f4[&quot;&lt;b&gt;_blocks()&lt;/b&gt;&lt;br/&gt;749 blocks&quot;]:::own
+  f5[&quot;&lt;b&gt;SignalBuffer._compact()&lt;/b&gt;&lt;br/&gt;101 samples kept&quot;]:::own
+  f6[&quot;&lt;b&gt;SignalBuffer.mean_and_slope()&lt;/b&gt;&lt;br/&gt;mean 26.79, slope -1.04&quot;]:::own
+  f7[&quot;&lt;b&gt;integral()&lt;/b&gt;&lt;br/&gt;3000 samples with running integral&quot;]:::own
+  f8[&quot;&lt;b&gt;ReferenceSpeed.__init__()&lt;/b&gt;&lt;br/&gt;new ReferenceSpeed&quot;]:::own
+  f9[&quot;&lt;b&gt;ReferenceSpeed._drain()&lt;/b&gt;&lt;br/&gt;1 ready, 27.82 m/s&quot;]:::own
+  f10[&quot;&lt;b&gt;ReferenceSpeed.push_accel()&lt;/b&gt;&lt;br/&gt;1 ready, 27.13 m/s&quot;]:::own
+  f11[&quot;&lt;b&gt;ReferenceSpeed.push_wheel()&lt;/b&gt;&lt;br/&gt;0 ready&quot;]:::own
+  f12[&quot;&lt;b&gt;SlipCorrector.__init__()&lt;/b&gt;&lt;br/&gt;new SlipCorrector&quot;]:::own
+  f13[&quot;&lt;b&gt;SlipCorrector._drain()&lt;/b&gt;&lt;br/&gt;1 ready, 25.51 m/s&quot;]:::own
+  f14[&quot;&lt;b&gt;SlipCorrector.push_accel()&lt;/b&gt;&lt;br/&gt;1 ready, 27.45 m/s&quot;]:::own
+  f15[&quot;&lt;b&gt;SlipCorrector.push_wheel()&lt;/b&gt;&lt;br/&gt;0 ready&quot;]:::own
+  f16[&quot;&lt;b&gt;box_mean()&lt;/b&gt;&lt;br/&gt;2960 means&quot;]:::own
+  you --&gt; f2
+  you --&gt; f3
+  you --&gt; f8
+  you --&gt; f10
+  you --&gt; f11
+  you --&gt; f16
+  f2 --&gt; f1
+  f2 --&gt; f4
+  f2 --&gt; f7
+  f3 --&gt; f0
+  f3 --&gt; f4
+  f3 --&gt; f7
+  f8 --&gt; f12
+  f9 --&gt; f6
+  f10 --&gt; f9
+  f10 --&gt; f14
+  f11 --&gt; f9
+  f11 --&gt; f15
+  f13 --&gt; f6
+  f14 --&gt; f13
+  f15 --&gt; f13
+  f16 --&gt; f7
+  classDef io fill:#e9edf2,stroke:#5b6b7d,color:#1b1f24
+  classDef hub fill:#ebe5fb,stroke:#6d4bc4,color:#1b1f24
+  classDef own fill:#dff3e8,stroke:#1f8a5b,color:#1b1f24
+  classDef remote fill:#fdeedc,stroke:#c26a12,color:#1b1f24
+  classDef fusion fill:#fde5ea,stroke:#b83250,color:#1b1f24
+  classDef map fill:#e4f0fd,stroke:#2a6fb8,color:#1b1f24
+  classDef you fill:#ffffff,stroke:#1b1f24,color:#1b1f24</pre></div></div><details><summary>The 17 functions of this chart</summary><table>
+<thead>
+<tr>
+<th>Function</th>
+<th>What it does</th>
+<th>Result in the example</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../tuahub/onboard/_kernels.py#L240"><code>run_filter</code></a></td>
+<td>One filter over a whole recording.</td>
+<td>736 samples</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/_kernels.py#L274"><code>run_filter_pair</code></a></td>
+<td>Both filters and the alarm over a whole recording.</td>
+<td>736 samples</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/alignment_tracker.py#L203"><code>AlignmentTracker.run</code></a></td>
+<td>A whole recording at once.</td>
+<td>736 answers, last +99.5 ms ± 1.7 ms</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/offset_filter.py#L187"><code>OffsetFilter.run</code></a></td>
+<td>A whole recording at once.</td>
+<td>736 estimates, last +100.0 ms</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/offset_filter.py#L205"><code>_blocks</code></a></td>
+<td>Averages samples into blocks, the same way as the live form.</td>
+<td>749 blocks</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/signal_buffer.py#L56"><code>SignalBuffer._compact</code></a></td>
+<td>Throws away what is too old. If the signal is faster than expected, it doubles the memory.</td>
+<td>101 samples kept</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/signal_buffer.py#L75"><code>SignalBuffer.mean_and_slope</code></a></td>
+<td>Mean of the signal over a time span around a moment, and its slope.</td>
+<td>mean 26.79, slope -1.04</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/signal_buffer.py#L80"><code>integral</code></a></td>
+<td>Cleans a recorded signal and adds its running integral.</td>
+<td>3000 samples with running integral</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/wheel_slip.py#L82"><code>ReferenceSpeed.__init__</code></a></td>
+<td>Takes the slip model and the time that separates slow from fast (3 s).</td>
+<td>new ReferenceSpeed</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/wheel_slip.py#L112"><code>ReferenceSpeed._drain</code></a></td>
+<td>Gives out finished reference speeds.</td>
+<td>1 ready, 27.82 m/s</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/wheel_slip.py#L100"><code>ReferenceSpeed.push_accel</code></a></td>
+<td>Adds a sample of the forward acceleration.</td>
+<td>1 ready, 27.13 m/s</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/wheel_slip.py#L95"><code>ReferenceSpeed.push_wheel</code></a></td>
+<td>Adds a sample of the wheel speed.</td>
+<td>0 ready</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/wheel_slip.py#L48"><code>SlipCorrector.__init__</code></a></td>
+<td>Takes the slip model.</td>
+<td>new SlipCorrector</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/wheel_slip.py#L61"><code>SlipCorrector._drain</code></a></td>
+<td>Gives out corrected speeds once the acceleration around them is known.</td>
+<td>1 ready, 25.51 m/s</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/wheel_slip.py#L53"><code>SlipCorrector.push_accel</code></a></td>
+<td>Adds a sample of the forward acceleration.</td>
+<td>1 ready, 27.45 m/s</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/wheel_slip.py#L57"><code>SlipCorrector.push_wheel</code></a></td>
+<td>Adds a sample of the wheel speed.</td>
+<td>0 ready</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/wheel_slip.py#L27"><code>box_mean</code></a></td>
+<td>Mean of a recorded signal around given times.</td>
+<td>2960 means</td>
+</tr>
+</tbody>
+</table></details><h3 id="chart-17-only-for-whole-recordings-studies-and-tests">Chart 17. Only for whole recordings, studies and tests</h3>
+<p>No live message needs these.</p><div class="chart"><button type="button">Fit to page</button><div class="view" tabindex="0"><pre class="mermaid">%%{init: {&quot;flowchart&quot;: {&quot;nodeSpacing&quot;: 16, &quot;rankSpacing&quot;: 44, &quot;padding&quot;: 8, &quot;wrappingWidth&quot;: 400}, &quot;themeVariables&quot;: {&quot;fontSize&quot;: &quot;14px&quot;}}}%%
+flowchart LR
+  you([&quot;your program&quot;]):::you
+  f0[&quot;&lt;b&gt;OffsetFilter.noise_scale()&lt;/b&gt;&lt;br/&gt;1.3&quot;]:::own
+  f1[&quot;&lt;b&gt;OffsetFilter.push_reference()&lt;/b&gt;&lt;br/&gt;0 estimates&quot;]:::own
+  f2[&quot;&lt;b&gt;StampMonitor.flush()&lt;/b&gt;&lt;br/&gt;4 reports&quot;]:::own
+  f3[&quot;&lt;b&gt;StampMonitor.run()&lt;/b&gt;&lt;br/&gt;750 reports&quot;]:::own
+  f4[&quot;&lt;b&gt;ReferenceSpeed.delay_s()&lt;/b&gt;&lt;br/&gt;1.65 s behind&quot;]:::own
+  f5[&quot;&lt;b&gt;ReferenceSpeed.run()&lt;/b&gt;&lt;br/&gt;2842 reference speeds&quot;]:::own
+  f6[&quot;&lt;b&gt;SlipModel.correct()&lt;/b&gt;&lt;br/&gt;3000 speeds without slip&quot;]:::own
+  f7[&quot;&lt;b&gt;ArrivalMonitor.delay()&lt;/b&gt;&lt;br/&gt;+50.0 ms ± 3.0 ms&quot;]:::remote
+  f8[&quot;&lt;b&gt;SharedObjectClock.correct_position()&lt;/b&gt;&lt;br/&gt;moved to (59.22, 10.35) m&quot;]:::remote
+  f9[&quot;&lt;b&gt;AlignmentTracker.run()&lt;/b&gt;&lt;br/&gt;736 answers, last&lt;br/&gt;+99.5 ms ± 1.7 ms&quot;]:::own
+  f10[&quot;&lt;b&gt;RemoteClock.__init__()&lt;/b&gt;&lt;br/&gt;new RemoteClock&quot;]:::remote
+  f11[&quot;&lt;b&gt;ArrivalMonitor.push()&lt;/b&gt;&lt;br/&gt;1 report, best stamp - arrival&lt;br/&gt;-20.5 ms&quot;]:::remote
+  f12[&quot;&lt;b&gt;OffsetFilter.push_remote()&lt;/b&gt;&lt;br/&gt;blocks waiting for the reference:&lt;br/&gt;3&quot;]:::own
+  you --&gt; f0
+  you --&gt; f1
+  you --&gt; f4
+  you --&gt; f5
+  you --&gt; f7
+  you --&gt; f8
+  you --&gt; f9
+  you --&gt; f11
+  f3 --&gt; f2
+  f5 --&gt; f6
+  f9 --&gt; f3
+  classDef io fill:#e9edf2,stroke:#5b6b7d,color:#1b1f24
+  classDef hub fill:#ebe5fb,stroke:#6d4bc4,color:#1b1f24
+  classDef own fill:#dff3e8,stroke:#1f8a5b,color:#1b1f24
+  classDef remote fill:#fdeedc,stroke:#c26a12,color:#1b1f24
+  classDef fusion fill:#fde5ea,stroke:#b83250,color:#1b1f24
+  classDef map fill:#e4f0fd,stroke:#2a6fb8,color:#1b1f24
+  classDef you fill:#ffffff,stroke:#1b1f24,color:#1b1f24</pre></div></div><details><summary>The 13 functions of this chart</summary><table>
+<thead>
+<tr>
+<th>Function</th>
+<th>What it does</th>
+<th>Result in the example</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../tuahub/onboard/offset_filter.py#L182"><code>OffsetFilter.noise_scale</code></a></td>
+<td>How noisy this recording is, compared with the model.</td>
+<td>1.3</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/offset_filter.py#L104"><code>OffsetFilter.push_reference</code></a></td>
+<td>Adds a sample of the car's own motion. In live use <code>AlignmentTracker</code> writes to the shared buffer instead.</td>
+<td>0 estimates</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/stamp_monitor.py#L192"><code>StampMonitor.flush</code></a></td>
+<td>Gives out all verdicts still held back.</td>
+<td>4 reports</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/stamp_monitor.py#L196"><code>StampMonitor.run</code></a></td>
+<td>A whole recording at once.</td>
+<td>750 reports</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/wheel_slip.py#L91"><code>ReferenceSpeed.delay_s</code></a></td>
+<td>How far its output stays behind. That delays the offset estimate, not the fused data.</td>
+<td>1.65 s behind</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/wheel_slip.py#L123"><code>ReferenceSpeed.run</code></a></td>
+<td>A whole recording at once.</td>
+<td>2842 reference speeds</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/wheel_slip.py#L39"><code>SlipModel.correct</code></a></td>
+<td>Road speed from recorded wheel speed and acceleration.</td>
+<td>3000 speeds without slip</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/arrival_monitor.py#L115"><code>ArrivalMonitor.delay</code></a></td>
+<td>Smallest arrival minus stamp. Used only if <code>AlignmentTracker</code> gets this monitor <em>and</em> a delay, as in <code>tests/test_remote.py</code>.</td>
+<td>+50.0 ms ± 3.0 ms</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/shared_objects.py#L233"><code>SharedObjectClock.correct_position</code></a></td>
+<td>Corrected position of an object that only the sender sees. The hub uses the form for many objects, <code>SharedObjectClock.correct_positions</code>.</td>
+<td>moved to (59.22, 10.35) m</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/alignment_tracker.py#L203"><code>AlignmentTracker.run</code></a></td>
+<td>A whole recording at once.</td>
+<td>736 answers, last +99.5 ms ± 1.7 ms</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/remote_clock.py#L62"><code>RemoteClock.__init__</code></a></td>
+<td>Takes the smallest delay as (mean, std) and, if there is one, a motion model. An error in the smallest delay goes straight into the offset.</td>
+<td>new RemoteClock</td>
+</tr>
+<tr>
+<td><a href="../tuahub/remote/arrival_monitor.py#L132"><code>ArrivalMonitor.push</code></a></td>
+<td>Adds a message and returns the verdicts that are final.</td>
+<td>1 report, best stamp - arrival -20.5 ms</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/offset_filter.py#L109"><code>OffsetFilter.push_remote</code></a></td>
+<td>Adds a sample of the other sensor. Also takes its jitter, possible clock steps and the smallest possible offset.</td>
+<td>blocks waiting for the reference: 3</td>
+</tr>
+</tbody>
+</table></details><h2 id="5-what-is-new-and-what-is-not">5. What is new, and what is not</h2>
+<p>This is the short form. Evidence, weak points and the search for earlier work are in the linked documents. That search was limited, and the closest papers were read only as abstracts, so read them in full before you submit anything.</p>
+<table>
+<thead>
+<tr>
+<th>Contribution</th>
+<th>In the code</th>
+<th>Evidence so far</th>
+<th>Weak point</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Tyre slip looks like a clock error</strong> that grows with speed (κ·v, about 70 ms on the motorway). One number per car and an accelerometer remove most of it (<a href="01_challenges_and_contribution.md">01</a>)</td>
+<td><code>SlipModel</code>, <code>ReferenceSpeed</code></td>
+<td>Error of a window search 57.0 → 16.4 ms, only by correcting the reference. Same size on two cars</td>
+<td>The first control test failed on the second car; the better tests were designed afterwards</td>
+</tr>
+<tr>
+<td><strong>Stamps, arrival times and motion in one filter.</strong> Doubtful events stay open as probabilities (<a href="03_timing_uncertainty.md">03</a>)</td>
+<td><code>StampMonitor</code>, <code>AlignmentTracker</code></td>
+<td>Camera error after a 100 ms step: 28 ms with the motion alone, 4.6 ms with all three</td>
+<td>The faults are simulated, the signals are real</td>
+</tr>
+<tr>
+<td><strong>Shared objects separate clock, network and position</strong>, together with arrival times (<a href="06_second_witness.md">06</a>)</td>
+<td><code>SharedObjectClock</code>, <code>LateMessageClock</code></td>
+<td>All 10 rules that were fixed beforehand passed</td>
+<td>No real V2X data yet</td>
+</tr>
+<tr>
+<td><strong>The content decides the evidence, the source decides the trust.</strong> Own sensors are corrected first (<a href="07_hub.md">07</a>)</td>
+<td><code>Hub</code>, <code>NetworkPath</code></td>
+<td>Own clock 60 ms off: error of <em>others</em> 41 ms if unchecked, 4.6 ms if checked</td>
+<td>More a design rule with numbers than a new method</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Do not claim as new:</strong> Kalman filters on a grid of delays, e-detectors, filters that carry a common error along, or estimating clock <em>and</em> position from shared targets (Bu, Kirubarajan and Zhou 2021 and 2023). <strong>Not shown:</strong> less computing time than windows, a gain on LiDAR or radar, or a clear gain in metres for hidden objects (2 to 4 cm in the real scenes).</p>
+<p><strong>Where it breaks:</strong> if only one sender gets a slow network, <code>NetworkPath</code> blames its clock (53 → 88 ms). After an event, the hub is too sure of itself: 62 to 66 % of the errors lie within two standard deviations instead of 95 %.</p>
+<h2 id="6-what-never-ran">6. What never ran</h2>
+<p>234 functions are in the package, 228 of them ran and are in the charts. These 6 did not:</p>
+<table>
+<thead>
+<tr>
+<th>Function</th>
+<th>Why</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../tuahub/collectors.py#L83"><code>Collector._run</code></a></td>
+<td>empty in the base class; every collector has its own</td>
+</tr>
+<tr>
+<td><a href="../tuahub/collectors.py#L185"><code>Mqtt.join</code></a></td>
+<td>empty, the MQTT library ends its own thread</td>
+</tr>
+<tr>
+<td><a href="../tuahub/decoders.py#L25"><code>_iso_to_unix</code></a></td>
+<td>only for stamps written as text (ISO 8601)</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/_kernels.py#L17"><code>njit</code></a></td>
+<td>stand-in if <code>numba</code> is not installed</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/offset_filter.py#L170"><code>OffsetFilter.copy_state</code></a></td>
+<td>only if the motion alone raises an alarm; here the stamps were faster</td>
+</tr>
+<tr>
+<td><a href="../tuahub/onboard/stamp_monitor.py#L264"><code>StampMonitor._raw</code></a></td>
+<td>only for senders without a rhythm</td>
+</tr>
+</tbody>
+</table>
+<h2 id="7-make-this-page-again">7. Make this page again</h2>
+<p>The first command traces the drive (some minutes), the second writes this page. It stops if a function that ran is in no chart.</p>
+<pre><code class="language-powershell">python -m evaluation.explain
+</code></pre>
+<pre><code class="language-powershell">python -m evaluation.explain_pages
+</code></pre></main><script src="assets/mermaid.min.js"></script><script>
+mermaid.initialize({ startOnLoad: false, theme: "neutral", flowchart: { useMaxWidth: false, htmlLabels: true }, maxTextSize: 200000, maxEdges: 1000 });
+mermaid.run({ querySelector: ".mermaid" }).then(() => {
+  document.querySelectorAll(".chart").forEach((c, k) => {
+    const b = c.querySelector("button"), svg = c.querySelector("svg"), room = c.querySelector(".view").clientWidth - 32, width = svg.getBoundingClientRect().width;
+    if (width <= room) { svg.style.margin = "0 auto"; b.remove(); return; }
+    const flip = () => { b.textContent = c.classList.toggle("fit") ? "Real size" : "Fit to page"; };
+    b.addEventListener("click", flip);
+    if (k < 2 || room / width > 0.72) flip();  // the two overviews always start whole
+  });
+  document.body.dataset.ready = "yes";
+});
+</script></body></html>

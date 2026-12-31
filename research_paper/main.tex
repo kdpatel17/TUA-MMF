@@ -1,0 +1,47 @@
+% IEEE conference paper, DRAFT.
+%
+%   Build:   latexmk -pdf main.tex        (IEEEtran is part of TeX Live, MiKTeX and Overleaf)
+%   Numbers: python make_numbers.py       (numbers.tex, tables/, figures/ from ../results/*.json)
+%
+% Open points are marked with TODO and listed in README.md.
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb}
+\usepackage{bm}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{textcomp}
+\usepackage[hidelinks]{hyperref}
+
+\graphicspath{{figures/}}
+\newtheorem{proposition}{Proposition}
+\input{numbers}
+
+\begin{document}
+
+\title{Which Evidence Does a Message Carry?\\
+Source- and Content-Aware Clock Alignment for\\
+Asynchronous Vehicle Data Streams}
+
+\author{\IEEEauthorblockN{Keval Patel}
+\IEEEauthorblockA{\textit{Independent Researcher}\\
+{}[TODO: city, country]\\
+{}[TODO: e-mail address or ORCID]}}
+
+\maketitle
+
+\input{sections/00_abstract}
+\input{sections/01_introduction}
+\input{sections/02_related_work}
+\input{sections/03_problem}
+\input{sections/04_method}
+\input{sections/05_experiments}
+\input{sections/06_discussion}
+\input{sections/07_conclusion}
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\end{document}

@@ -1,0 +1,81 @@
+\section{Experiments}
+\label{sec:experiments}
+
+\subsection{Data and Protocol}
+\label{sec:protocol}
+\emph{Real.} The motion of all road users comes from annotated nuScenes scenes~\cite{caesar2020nuscenes}, at their common time and place. So does the information which of them the LiDAR of the ego vehicle hits. One vehicle of each scene acts as the remote sender. It reports the objects within 50\,m by the ETSI generation rules, that is after 4\,m, 0.5\,m/s, $4^\circ$ or 1\,s~\cite{etsi2019cam,etsi2023cpm,thandavarayan2020cooperative}. This gives \messageRate{} messages per second with \sharedPerMessage{} shared objects each. One object is hidden from the ego vehicle and used for scoring. The clock check of the onboard camera uses the yaw rate from real images and the gyroscope of the same recording, taken from another scene of the dataset.
+
+\emph{Simulated.} The noise is 0.25\,m for onboard detections and 0.3\,m for reported objects. The sender is wrong about its position by 0.5\,m (standard deviation, with a slow random walk) and about its heading by $0.5^\circ$. Its clock drifts by 100\,ppm and jitters by 2\,ms. The smallest delay lies between 20 and 80\,ms, the additional delay is log-normal with a median of 80\,ms, and 5\,\% of the messages are lost. In the middle of each scene of about 18\,s one event happens: the remote clock steps by 100\,ms, the network becomes slower by 100\,ms, or the position of the sender steps by 1.5\,m. In scenes with an event the remote clock is ahead by 30\,ms from the start. The exact answer is thus known for every message.
+
+\emph{Protocol.} The scenes were split by drive. Parameters and success criteria were fixed on development scenes, and the held-out scenes (\heldScenes{} scenes, \heldDrives{} drives) were scored once per study, apart from the additional clock errors at the start in Sections~\ref{sec:res-link} and~\ref{sec:discussion}. They were new in Section~\ref{sec:res-witness} and are used a second time in Sections~\ref{sec:res-own} and~\ref{sec:res-receipt}. Clock errors are mean absolute errors per message from 5\,s after the start unless stated otherwise. Brackets give 95\,\% bootstrap intervals over drives.
+
+\emph{Baselines.} The \emph{arrival bound} is the method of Olson~\cite{olson2010passive}. The \emph{arrival mixture} is the filter of Section~\ref{sec:link} without other senders. Both are told the smallest delay to within 20\,ms, whereas our filter gets the vaguer prior of $50\pm50$\,ms. \emph{Position only} trusts the stamps and corrects the position from shared objects, which is the idea of CoMET~\cite{sun2026comet} in a simple version of our own. \emph{Bound, then position} corrects one after the other. \emph{True clock, then position} is a limit.
+
+\subsection{Naming the Cause With Shared Objects}
+\label{sec:res-witness}
+Table~\ref{tab:witness} compares the kinds of evidence. If the remote clock goes back by 100\,ms, the arrival bound holds on to its old value and is wrong by \backBound\,ms in the 5\,s that follow. Shared objects alone reach \backObjects\,ms, both kinds of evidence together \backBoth\,ms. The error of the hidden object falls to \backWitness\,m. It is \backBoundPose\,m if bound and position are applied one after the other (difference \backVsBound\,m), \backPose\,m if only the position is corrected (\backVsPose\,m), and \backTrue\,m with the true clock.
+
+\begin{table*}[t]
+\caption{Remote Sender With Shared Objects: Named Cause, Clock Error in the 5\,s After the Event, and Error of a Hidden Object (Bold: Smallest Clock Error)}
+\label{tab:witness}
+\centering
+\footnotesize
+\input{tables/witness}
+\end{table*}
+
+The advantage is not general. If the network becomes slower, objects alone are slightly better than both together, and all methods locate the hidden object equally well.
+
+Three seconds after the event the filter names the right cause in \namedBack\,\% of the scenes if the clock has gone back, and in \namedBackEnd\,\% at the end of the scene. This event and a network that becomes slower are the hardest ones, because both change the arrival times in the same way. Where the filter was at least 90\,\% sure, it was right in \rightWhenSure\,\% of the cases. In scenes without an event it reported no change in \quietRight\,\%.
+
+\subsection{A Witness With a Wrong Clock}
+\label{sec:res-own}
+The study above assumes that the onboard clock is right. Table~\ref{tab:own} drops this assumption. An onboard camera clock that is ahead by 60\,ms and believed costs \believedNone\,ms even if nothing else happens, twice the error of the simple arrival bound. It stays below 60\,ms probably because the arrival times and the prior for a right clock pull the estimate back. Checking the camera first removes \damageGone\,\% of the additional error (mean of the four rows) and costs \checkCost\,ms if the onboard clock is right. The result also holds in a second test, in which the onboard clock steps by 60\,ms in the middle of the scene.
+
+\begin{table}[t]
+\caption{Clock Error of the Remote Sender (ms) if the Onboard Camera Clock Is Ahead by 60\,ms}
+\label{tab:own}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\input{tables/own}
+
+\vspace{2pt}
+\parbox{\columnwidth}{\footnotesize Believed: the onboard stamps are trusted. Checked: the onboard camera is aligned first. Right: the onboard clock has no error. Interval: 95\,\% interval of the difference between checked and believed.}
+\end{table}
+
+The check depends on one constant. The two motion signals of a sensor pair have a fixed lag, which has to be measured once. If it is taken as zero, the error of the onboard camera rises from \knownCamera{} to \lagCamera\,ms, and that of the remote sender from \checkedNone{} to \lagOthers\,ms.
+
+An onboard camera that reports objects but no motion can be checked against the LiDAR. We simulated a camera clock that is ahead by 120\,ms and steps by another 100\,ms. If the smallest delay of the camera is known to within 20\,ms, the clock error is \smartKnown\,ms, against \smartKnownBound\,ms for the arrival bound. With a delay known only to within 50\,ms it is \smartVague{} against \smartVagueBound\,ms. The comparison has to take place in the frame of the vehicle; on the map the error is \smartVagueMap\,ms.
+
+\subsection{Senders Without Shared Objects}
+\label{sec:res-link}
+Here the motion comes from \linkDrives{} drives of the comma2k19 dataset~\cite{schafer2018comma2k19} (\linkPieces{} pieces of 180\,s) that had not been used for this question. Two other senders with independent clocks use the same link. Fig.~\ref{fig:link} shows the clock error in the 20\,s after an event.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{link}
+\caption{Clock error of a sender that shares no objects. Marks show the mean, lines the range over five clock errors at the start ($-100$ to $+100$\,ms). Sender alone: arrival mixture. Cause known: the filter is told whether the clock or the network has changed.}
+\label{fig:link}
+\end{figure}
+
+If the clock goes back, the other senders lower the error from \linkMixBack{} to \linkHubBack\,ms on average over five clock errors at the start. They help in three of the five cases; in the other two the difference is not significant. If the network becomes slower for all, they lower it from \linkMixNet{} to \linkHubNet\,ms, but the plain arrival bound is still better (\linkBoundNet\,ms). If the network becomes slower for this sender only, they do harm: the error rises from \linkMixAlone{} to \linkHubAlone\,ms, because \eqref{eq:link} attributes the change to the clock. We had predicted this failure. Without any event the other senders change the error by at most \linkQuiet\,ms.
+
+The held-out data were first scored with a single clock error at the start (\mbox{$+30$\,ms}). This turned out to be a favorable choice, so we added the other four afterwards.
+
+\subsection{Time of Receipt and Run Time}
+\label{sec:res-receipt}
+Table~\ref{tab:receipt} shows that the time of receipt deserves the same care as the stamp. If a program notes it in a loop that runs every 100\,ms instead of in the thread that reads the socket, the arrival mixture degrades from \receiptGood{} to \receiptBad\,ms. With shared objects the error stays at \receiptObjects\,ms, since the objects correct the smallest delay. The last row stands for a second computer whose clock is ahead by 50\,ms.
+
+\begin{table}[t]
+\caption{Clock Error (ms) Without an Event, by Place Where the Time of Receipt Is Noted}
+\label{tab:receipt}
+\centering
+\footnotesize
+\input{tables/receipt}
+\end{table}
+
+A live test sent \liveRate{} messages per second from 40 simulated vehicles through an MQTT client and a local stand-in for a broker, on a laptop (AMD Ryzen~7 4700U, Python with compiled kernels). The time of receipt was noted after \liveNoted\,ms (median; 99\,\%: \liveNotedMost\,ms), the answer followed \liveAnswer\,ms later, and the hub was busy for \liveBusy\,\% of the time. No message was lost.
+
+\subsection{Onboard Sensors on a Second Car}
+\label{sec:res-car}
+The method for motion signals was frozen after its development on one car and then applied to another one, a Honda Civic from comma2k19. The recordings are real, only the clock faults are injected. In the 10\,s after a clock step of 100\,ms, the timing error of the vehicle speed from satellite navigation, checked against the wheel speed, is \carBoth\,ms. It is \carMotion\,ms with motion and stamps alone, \carBound\,ms with the arrival bound, and \carArrival\,ms if the data are stamped on arrival. One criterion failed in this study: tire slip could not be separated from a clock error. The recordings also contain a real fault. At \carLabels{} of \carBorders{} borders between files, the frame times are wrong by whole frames. The method noticed all of them without a false alarm.

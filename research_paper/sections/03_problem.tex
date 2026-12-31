@@ -1,0 +1,45 @@
+\section{What a Message Reveals About Its Clock}
+\label{sec:problem}
+
+\subsection{Model}
+A sender captures message $i$ at the true time $t_i$ and stamps it with $s_i = t_i + \theta$, where $\theta$ is the offset of its clock. The message arrives at $a_i = t_i + \delta + e_i$, where $\delta$ is the smallest delay and $e_i \ge 0$ the additional delay of this message. All times refer to the clock of the receiving computer. The receiver observes
+\begin{equation}
+d_i = s_i - a_i = \theta - \delta - e_i .
+\label{eq:arrival}
+\end{equation}
+
+Let the message report object $j$ at position $\bm{z}_{ij}$. The onboard sensors track the same object with position $\bm{x}_j(\cdot)$ and velocity $\bm{v}_j$, and their stamps carry an offset $\theta_0$. To first order, the difference between the report and the onboard track at the time of the stamp is
+\begin{equation}
+\bm{y}_{ij} = \bm{z}_{ij} - \bm{x}_j(s_i) = -\bm{v}_j\,(\theta - \theta_0) + \bm{b} + \varphi\,\bm{J}\bm{r}_{ij} + \bm{n}_{ij} ,
+\label{eq:object}
+\end{equation}
+where $\bm{b}$ and $\varphi$ are the errors of the sender's own position and heading, $\bm{r}_{ij}$ points from the sender to the object, $\bm{J}$ rotates by $90^\circ$, and $\bm{n}_{ij}$ is noise. If the clock of a sender is ahead ($\theta>0$), its objects lie behind the onboard tracks.
+
+\subsection{When the Causes Can Be Told Apart}
+Table~\ref{tab:fingerprint} lists what a sudden change does to both observations. A wrong clock moves each object along its own velocity, a wrong position moves all objects alike, and a slower network moves none.
+
+\begin{table}[t]
+\caption{What a Change by $\Delta$ (Time) or $\bm{\beta}$ (Position) Does to the Observations}
+\label{tab:fingerprint}
+\centering
+\footnotesize
+\begin{tabular}{@{}lcl@{}}
+\toprule
+Change of & $d_i$ & $\bm{y}_{ij}$ \\
+\midrule
+Clock of the sender & $+\Delta$ & $-\bm{v}_j\Delta$, zero if parked \\
+Network delay & $-\Delta$ & none \\
+Position of the sender & none & $\bm{\beta}$, equal for all objects \\
+Clock of an onboard sensor & none & $+\bm{v}_j\Delta$, for all senders \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{proposition}
+Let $\theta$, $\delta$ and $\bm{b}$ be constant and unknown, $\varphi$ and $\theta_0$ known, and let the smallest delay be observed ($e_i=0$ for some $i$). Without noise, \eqref{eq:arrival} and \eqref{eq:object} determine $(\theta,\delta,\bm{b})$ if and only if the shared objects show at least two different velocities. Otherwise, with the common velocity $\bm{v}$, the solutions differ by multiples of $(1,1,\bm{v})$.
+\end{proposition}
+\begin{IEEEproof}
+Two solutions differ by $(\Delta\theta,\Delta\delta,\Delta\bm{b})$ with $\Delta\delta=\Delta\theta$ from \eqref{eq:arrival} and $\Delta\bm{b}=\bm{v}_j\Delta\theta$ for all $j$ from \eqref{eq:object}. For $\bm{v}_j\neq\bm{v}_k$ this gives $(\bm{v}_j-\bm{v}_k)\Delta\theta=\bm{0}$, so the difference is zero. If all velocities equal $\bm{v}$, every $\Delta\theta$ is allowed.
+\end{IEEEproof}
+
+Three remarks follow. First, one parked and one moving object are enough, and so is a single object at two times if it brakes or turns in between. Second, a \emph{change} is easier to explain than a constant error. If only one cause changes at a time, Table~\ref{tab:fingerprint} tells the causes apart even if all shared objects move alike. Third, \eqref{eq:object} contains only the difference $\theta-\theta_0$, in line with~\cite{li2020comprehensive}. An unnoticed error of an onboard clock is therefore passed on to every remote sender. This is why the onboard sensors have to be aligned before they can testify.

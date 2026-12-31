@@ -32,11 +32,11 @@ You import everything from `tuahub`. Structure, rules and the full table of old 
 - [How to run TUA: live messages, full datasets, and the GUI](docs/10_run_tua.md) (package `tuarun`, it uses `tuahub` and changes nothing in it)
 - [What every function does, one by one](logs/describe_modules/01_modules.md)
 - [All measured results](results/README.md)
-- [What to improve next: the ideas of 27 papers in one order](notes/summaries/00_improvements.md)
+- [What to improve next: the ideas of 27 papers in one order](logs/notes/summaries/00_improvements.md)
 - [Structure of the packages, and the old and new names](docs/11_structure_and_names.md)
 - [What is new in TUA, and what comes first: papers, modules, priorities](docs/12_novelty_and_priorities.md)
-- [Summaries of 27 papers, each read in full, with ideas for TUA](notes/summaries/) (also on the page "Papers" of the GUI)
-- [Reading guide: which papers to read, and in which order](notes/I00_READING_GUIDE_2026-12.md)
+- [Summaries of 27 papers, each read in full, with ideas for TUA](logs/notes/summaries/) (also on the page "Papers" of the GUI)
+- [Reading guide: which papers to read, and in which order](logs/notes/I00_READING_GUIDE_2026-12.md)
 - [Paper in IEEE format, draft](research_paper/README.md)
 
 Needs Python 3.10 or newer (tested with 3.14). All packages, with the versions that were tested, are in [requirements.txt](requirements.txt):

@@ -1,0 +1,26 @@
+# Packages for TUA. Install all of them:
+#     python -m pip install -r requirements.txt
+# Tested on 31 December 2026 with Python 3.14.6 under Windows 11, with the version behind each line.
+# For the methods alone (tuahub), the first block is enough.
+
+# --- tuahub, tuarun: always necessary
+numpy>=1.26            # 2.4.6 (1.26.4 gives the same numbers in a short test)
+scipy>=1.13            # 1.18.0
+numba>=0.60            # 0.65.1  compiles the filters. Without it TUA gives the same numbers, but more slowly
+
+# --- live messages: recordings and the decoder "native", and one package for each protocol that you use
+msgpack>=1.0           # 1.2.1
+websockets>=13.0       # 16.0    WebSocket. The demo of "python -m tuarun live" and the page Live use it, too
+paho-mqtt>=2.0         # 2.2.0   MQTT
+kafka-python>=3.0      # 3.0.13  Kafka
+
+# --- evaluation: figures, document 09, reading of raw nuScenes images
+matplotlib>=3.8        # 3.11.0
+Markdown>=3.5          # 3.10.2
+opencv-python>=4.9     # 5.0.0.93  new versions need numpy 2, so pip can replace an older numpy
+
+# --- tests
+pytest>=8.0            # 9.0.3
+
+# Not in this list, because it is a separate program: Graphify, only for "python -m tuarun.code_graph"
+#     uv tool install graphifyy

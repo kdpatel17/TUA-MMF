@@ -1,0 +1,16 @@
+\section{Discussion and Limitations}
+\label{sec:discussion}
+
+\emph{What the results support.} The kinds of evidence complement each other. Arrival times react at once to a clock that goes ahead, shared objects detect one that goes back, and other senders help where no objects are shared. The order matters as well: with a wrong onboard clock, our filter was worse than the simple arrival bound.
+
+\emph{Simulated faults.} The motion is real, but clocks, delays and position errors of the remote sender are simulated. We know of no public V2X dataset that contains stamps, arrival times and a trustworthy reference for both clocks. How often clocks step in practice is therefore open, and so is whether the prior rates fit.
+
+\emph{Reported uncertainty.} After an event only \coverLow{} to \coverHigh\,\% of the clock errors lie within two reported standard deviations; with another clock error at the start it is \coverStartLow{} to \coverStartHigh\,\%. This is the second weakness that we had predicted. A fusion filter should not rely on the reported value in the first seconds after a change.
+
+\emph{Benefit for the position.} In town traffic, checking the onboard clock lowers the error of a hidden object by only \hiddenLow{} to \hiddenHigh\,cm, from about 0.9\,m. Even with the true clock and the true position of the sender, \limitTrue\,m remain, because the messages are noisy, late and sparse. Faster traffic should benefit more, but we have not tested this.
+
+\emph{One slow sender.} Without shared objects, a sender whose own radio channel becomes slower cannot be told from one whose clock has gone back, and comparing senders makes this case worse. Where such channels are common, $\alpha$ in~\eqref{eq:link} has to be larger, or the comparison has to be switched off.
+
+\emph{Comparison with other work.} Our baselines are simple versions of published ideas, not the original implementations. A comparison with complete registration methods~\cite{bu2023joint,schaefer2024spatio} is missing. An earlier study of ours with senders that share no objects also tempers expectations: over eleven situations, the arrival mixture and the plain arrival bound led to nearly the same position error on average (\remoteMix{} and \remoteBound\,m), and the mixture failed the criterion for false alarms.
+
+\emph{Second use of data.} The scenes of Sections~\ref{sec:res-own} and~\ref{sec:res-receipt} had been scored before in Section~\ref{sec:res-witness}. The filter was not changed in between, but these results are weaker evidence than a first use.
