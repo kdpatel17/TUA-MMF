@@ -1,0 +1,55 @@
+\section{Method}
+\label{sec:method}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{overview}
+\caption{The content of a message decides which evidence is used, its source decides how far it is trusted. The onboard sensors are aligned first and then act as a witness for remote senders.}
+\label{fig:overview}
+\end{figure}
+
+\subsection{Overview}
+Fig.~\ref{fig:overview} shows the hub. Every message is brought into one form: source, time of receipt, stamp, and either a motion signal, a list of objects, or nothing else. Each source is declared as a reference, as an onboard sensor, or as remote; remote senders need no entry in advance. The hub returns each message with the estimated offset, its standard deviation, and the probabilities of the causes.
+
+\subsection{Onboard Sensors First}
+\label{sec:own}
+\emph{Motion signals.} A speed or yaw rate $y$ of an onboard sensor is compared with the signal $x$ of a reference such as a gyroscope,
+\begin{equation}
+y(s) = g\,x(s-\theta) + \beta(s) + n .
+\end{equation}
+Offsets within $\pm 0.5$\,s are divided into cells of 40\,ms. One Kalman filter per cell estimates the gain $g$ and the slowly varying bias $\beta$, and the likelihoods weight the cells. This avoids a linearization over the whole range of offsets. The rhythm of the stamps and the arrival times reveal clock steps between two messages.
+
+\emph{Objects.} Onboard sensors that report objects are compared with each other by the filter of Section~\ref{sec:witness}, where $\bm{b}$ now stands for an error of the mounting position. The frame matters here. In the frame of the vehicle a parked car moves as soon as the vehicle does, so parked objects reveal a clock error as well. On the map they do not.
+
+\emph{Witness.} Onboard tracks testify about remote senders once the standard deviation of their own offset is below 50\,ms. The remaining variance is added to that of the remote sender.
+
+\subsection{Remote Senders That Report Objects}
+\label{sec:witness}
+For every sender the filter keeps several explanations. Each is a Gaussian over $(\theta,\delta,\bm{b},\varphi)$ with a weight, as in multiple-model filtering~\cite{blom1988imm}. Two explanations exist at the start, with equal weight: the clock is right (standard deviation 3\,ms), or it is wrong by an unknown amount (200\,ms). With each message an explanation continues, or its clock, network or position has changed. Each kind of change has a prior rate of $1/100$\,s$^{-1}$ and makes the respective states uncertain again. At most 15 explanations are kept.
+
+\emph{Arrival times.} The additional delay $e_i$ in \eqref{eq:arrival} is modeled as exponential, with a mean learned from the messages and a small share of very late ones. A late message therefore says almost nothing, whereas an early one moves the estimate. The posterior is replaced by a Gaussian with the same first two moments.
+
+\emph{Shared objects.} Given the pairs, \eqref{eq:object} is linear in the state. Position and velocity of the onboard tracks come from the same detections, so their errors are correlated. The filter takes this into account, since the correlation would otherwise look like a clock error. The probability of a wrong pair is remembered for each object and explanation. A single misplaced object is then explained as a wrong pair, whereas a common displacement of all objects is explained as a position error.
+
+\emph{Output.} The offset is the mean of the mixture, reported with its variance. The probability that the clock has changed since a given time is the total weight of the explanations that contain such a change; the same holds for the network and the position. Unlike a bound from the fastest message, the filter needs only a vague prior for $\delta$ ($50\pm50$\,ms).
+
+\subsection{Senders Without Shared Objects}
+\label{sec:link}
+Without objects only \eqref{eq:arrival} is left. A mixture of three explanations then replaces the plain bound: the clock is right, it is ahead by as much as the fastest messages show, or it has gone back. The last one competes with a slower network, because both make $d_i$ fall. Other senders on the same link can decide, since a network that has become slower for all makes their $d_i$ fall as well. Let $r_c$ and $r_n$ be the prior rates of clock steps and network changes, and $\alpha$ the share of network changes that affect one sender only. After a fall, the clock is the cause with probability
+\begin{equation}
+P_{\mathrm{clock}} = \frac{r_c}{r_c + r_n\left[\alpha + (1-\alpha)\,e^{-\Lambda}\right]} .
+\label{eq:link}
+\end{equation}
+$\Lambda$ sums up what the other senders say. A message counts as fast if it is later than the fastest one by less than half of the fall. If a share $u_k$ of the messages of sender $k$ used to be fast and, since the fall, $f_k$ messages were fast and $l_k$ were not,
+\begin{equation}
+\Lambda = \sum_k \left[ f_k \ln\frac{u_k}{\varepsilon} + l_k \ln\frac{1-u_k}{1-\varepsilon} \right]_{-5}^{+5} ,
+\label{eq:others}
+\end{equation}
+where $\varepsilon=0.02$ is the share of fast messages on a network that has become slower, and each term is limited to $\pm5$. We use $r_c=1/600$\,s$^{-1}$, $r_n=1/200$\,s$^{-1}$ and $\alpha=0.1$. If all others arrive as usual, \eqref{eq:link} approaches \linkCeiling{}, whatever the true cause is. A sender whose own path has become slower will thus be mistaken for one with a wrong clock.
+
+\subsection{Time of Receipt}
+\label{sec:receipt}
+The arrival time $a_i$ is a measurement, not a property of the message. The collectors for MQTT, Kafka and WebSocket note it in the thread that reads the socket, on a clock that never jumps, before the message enters any queue. Time stamps of a broker belong to another clock and are not used.
+
+\subsection{Hand-Over to Fusion}
+The fusion filter receives the corrected time and its variance. The part of the time error that all messages of a sender share is kept as a consider state, because the tracker becomes overconfident if it is treated as new noise in each message. Late messages are inserted at their capture time and the filter is replayed from there, which gives the same result as processing in order~\cite{barshalom2002oosm}.

@@ -1,0 +1,18 @@
+\section{Introduction}
+\label{sec:introduction}
+
+Sensor fusion requires knowing when each measurement was taken. At 15\,m/s, an error of 100\,ms displaces an object by 1.5\,m. Learned perception is sensitive as well: delaying the LiDAR by a single frame reduced the mean average precision for cars by up to 88.5\,\% in one study~\cite{shahriar2025dejavu}, and the misalignment that a fusion function tolerates has become a research question of its own~\cite{kuhse2024sync}.
+
+A vehicle no longer fuses its onboard sensors only. Other vehicles and roadside units report their state and the objects they see~\cite{etsi2019cam,etsi2023cpm}, and services send data through message brokers. Each stream has its own clock, its own network path and its own belief about where the sender is. In an open-road test, collective perception data were about 0.3\,s old when they could be used, of which the radio took only 1.3\,ms~\cite{iniguez2026assessing}.
+
+Three faults produce almost the same symptom. Suppose that a remote vehicle reports a car 1.5\,m behind the place where the ego vehicle sees it. The remote clock may be ahead by 100\,ms, the remote vehicle may be wrong about its position by 1.5\,m, or the onboard camera may carry a wrong time. Likewise, if the messages of a sender suddenly arrive 100\,ms later than before, the network has become slower or the clock of the sender has gone back. Each cause calls for a different reaction: correct the time, correct the position, correct the onboard sensor, or accept that the data are older.
+
+Most methods rely on one kind of evidence and take the rest for granted. Passive synchronization reads the clock error from arrival times~\cite{olson2010passive}, temporal calibration from motion~\cite{li2014online}, and sensor registration from shared targets~\cite{li2020comprehensive,bu2023joint}. Which evidence exists, however, depends on the message. This paper makes the choice of evidence part of the problem: \emph{the content of a message decides which evidence about its clock it carries, and its source decides how far this evidence is trusted}. We contribute
+\begin{itemize}
+\item an analysis of what stamps, arrival times and shared objects reveal, with the condition under which clock, network and position errors can be told apart (Section~\ref{sec:problem});
+\item an online filter with competing explanations that combines shared objects with arrival times, learns the smallest network delay, and states how probable a change of the clock, the network or the position is (Section~\ref{sec:witness});
+\item a message hub for streams from MQTT, Kafka and WebSocket that aligns the onboard sensors first, uses them as a witness for remote senders, and compares senders on the same link if a message holds nothing but a stamp (Sections~\ref{sec:own} and~\ref{sec:link}); and
+\item an evaluation on held-out scenes with real vehicle motion and injected faults. Of the \rulesAll{} success criteria that our four studies had fixed beforehand, \rulesPassed{} were met. Failures and predicted weaknesses are reported.
+\end{itemize}
+
+Estimating time and position errors jointly from shared targets is not new (Section~\ref{sec:related}). What we add is the arrival time as second evidence in the same filter, the decision between the causes, and the view of the onboard sensors as a witness that has to be checked itself.
